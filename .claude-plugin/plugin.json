@@ -6,6 +6,7 @@
     "name": "Tool-QC"
   },
   "skills": "./skills/",
+  "commands": "./commands/",
   "keywords": [
     "api-testing",
     "automation",
