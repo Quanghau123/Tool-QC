@@ -66,17 +66,19 @@ public static class SecurityAuditCommandHandler
         return result.ExitCode;
     }
 
-    internal static async Task<SecurityAuditExecutionResult> ExecuteCoreAsync(CliOptions options)
+    internal static async Task<SecurityAuditExecutionResult> ExecuteCoreAsync(
+        CliOptions options,
+        IReadOnlyDictionary<string, string>? runtimeVariables = null)
     {
         if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage) || session is null)
             return new(errorCode, errorMessage, null, 0, 0, []);
 
         string altTokenEnvKey = string.IsNullOrWhiteSpace(options.AltTokenEnvVar) ? "ALT_AUTH_TOKEN" : options.AltTokenEnvVar;
         string? altToken = session.Environment.Get(altTokenEnvKey);
-        string? primaryToken = session.Environment.Get("AUTH_TOKEN");
         bool allowDestructive = session.Environment.Bool("ALLOW_DESTRUCTIVE_TESTS");
 
         using HttpClient client = session.CreateHttpClient();
+        string? primaryToken = await session.ResolvePrimaryTokenAsync(client);
         List<SecurityFinding> findings = [];
         int probedSteps = 0;
         int skippedUnresolved = 0;
@@ -90,7 +92,7 @@ public static class SecurityAuditCommandHandler
                     continue;
 
                 string method = step.Request.Method ?? "GET";
-                if (!session.TryResolveTemplate(step.Request.Path ?? "/", out string path))
+                if (!session.TryResolveTemplate(step.Request.Path ?? "/", out string path, runtimeVariables))
                 {
                     skippedUnresolved++;
                     continue;
@@ -99,7 +101,7 @@ public static class SecurityAuditCommandHandler
                 string? rawBody = null;
                 if (step.Request.Body is { } body)
                 {
-                    if (!session.TryResolveTemplate(body.GetRawText(), out rawBody))
+                    if (!session.TryResolveTemplate(body.GetRawText(), out rawBody, runtimeVariables))
                     {
                         skippedUnresolved++;
                         continue;
@@ -120,7 +122,7 @@ public static class SecurityAuditCommandHandler
                 if (canMutate && rawBody is not null && method is "POST" or "PUT" or "PATCH")
                 {
                     probedSteps++;
-                    string? actorToken = session.ResolveActorToken(step, primaryToken);
+                    string? actorToken = session.ResolveActorToken(step, primaryToken, runtimeVariables);
                     await ProbeMassAssignmentAsync(client, session, test.Id, step.Name, method, path, rawBody, actorToken, findings);
                 }
             }

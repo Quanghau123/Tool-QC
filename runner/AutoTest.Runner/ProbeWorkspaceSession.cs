@@ -1,4 +1,6 @@
 using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using AutoTest.Abstractions;
 using AutoTest.Core;
 
@@ -85,11 +87,11 @@ internal sealed record ProbeWorkspaceSession(
         return client;
     }
 
-    public bool TryResolveTemplate(string input, out string resolved)
+    public bool TryResolveTemplate(string input, out string resolved, IReadOnlyDictionary<string, string>? runtimeVariables = null)
     {
         try
         {
-            resolved = Templates.Resolve(input, new Dictionary<string, string>(), Environment);
+            resolved = Templates.Resolve(input, runtimeVariables ?? new Dictionary<string, string>(), Environment);
             return true;
         }
         catch (InvalidOperationException)
@@ -99,11 +101,66 @@ internal sealed record ProbeWorkspaceSession(
         }
     }
 
-    public string? ResolveActorToken(StepSpec step, string? fallbackToken)
+    public string? ResolveActorToken(StepSpec step, string? fallbackToken, IReadOnlyDictionary<string, string>? runtimeVariables = null)
     {
-        if (!string.IsNullOrWhiteSpace(step.AuthToken) && TryResolveTemplate(step.AuthToken, out string explicitToken))
+        if (!string.IsNullOrWhiteSpace(step.AuthToken) && TryResolveTemplate(step.AuthToken, out string explicitToken, runtimeVariables))
             return explicitToken;
+        if (runtimeVariables is not null && runtimeVariables.TryGetValue("authToken", out string? chainedToken) && !string.IsNullOrWhiteSpace(chainedToken))
+            return chainedToken;
         return fallbackToken;
+    }
+
+    public async Task<string?> ResolvePrimaryTokenAsync(HttpClient client)
+    {
+        string? staticToken = Environment.Get("AUTH_TOKEN");
+        if (!string.IsNullOrWhiteSpace(staticToken))
+            return staticToken;
+
+        AuthSpec? auth = Project.Authentication;
+        if (auth is null)
+            return null;
+
+        string strategy = Environment.Get("AUTH_TYPE") ?? auth.Strategy;
+        if (!strategy.Equals("login", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string? loginPath = Environment.Get("AUTH_LOGIN_PATH") ?? auth.LoginPath;
+        if (string.IsNullOrWhiteSpace(loginPath) || !TryResolveTemplate(loginPath, out string resolvedLoginPath))
+            return null;
+
+        string method = Environment.Get("AUTH_LOGIN_METHOD") ?? auth.Method ?? "POST";
+        string rawLoginBody = auth.Body?.GetRawText() ?? "{}";
+        if (!TryResolveTemplate(rawLoginBody, out string resolvedBody))
+            return null;
+
+        using HttpRequestMessage loginRequest = new(new HttpMethod(method), BuildRequestTarget(resolvedLoginPath))
+        {
+            Content = new StringContent(resolvedBody, Encoding.UTF8, "application/json"),
+        };
+
+        try
+        {
+            using HttpResponseMessage response = await client.SendAsync(loginRequest);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            string responseBody = await response.Content.ReadAsStringAsync();
+            using JsonDocument document = JsonDocument.Parse(responseBody);
+            string tokenPath = Environment.Get("AUTH_TOKEN_PATH") ?? auth.TokenPath ?? "$.accessToken";
+            foreach (string candidate in new[] { tokenPath, "$.data.accessToken", "$.accessToken", "$.data.token", "$.token" }
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var selected = JsonPath.Select(document.RootElement, candidate);
+                if (selected.Found && !string.IsNullOrWhiteSpace(JsonPath.Text(selected.Value)))
+                    return JsonPath.Text(selected.Value);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+
+        return null;
     }
 
     public void ApplyAuthorizationHeader(HttpRequestMessage request, string? token)

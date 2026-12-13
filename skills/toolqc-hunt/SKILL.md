@@ -9,23 +9,22 @@ Run the **entire testing & bug-hunting lifecycle as one unified flow** — from 
 
 ---
 
-## Phase 1: Workspace & Health (`init` + `doctor`)
+## Phase 1: Workspace & Health (Skip `init` if Already Configured)
 
-1. Detect whether a workspace already exists for the current repo (`toolqc list --json`).
-2. If missing, initialize a **Git-clean** external workspace (use `--shared` only when the user asks to commit `./toolqc/`):
+1. Check if the workspace is already initialized (`toolqc doctor --url http://localhost:5000 --json`).
+2. **If already initialized**, skip `toolqc init` completely — proceed directly to Phase 2.
+3. **Only if no workspace exists yet**, initialize a **Git-clean** external workspace (use `--shared` only when the user asks to commit `./toolqc/`):
    ```powershell
    toolqc init --name <project-name> --json
-   ```
-3. Verify live connectivity & config (`API`, `DB`, `Redis`) and never read/print secrets from `.env` or `~/.toolqc/config.json`:
-   ```powershell
    toolqc doctor --url http://localhost:5000 --json
    ```
+4. Never read/print secrets from `.env` or `~/.toolqc/config.json`.
 
 ---
 
-## Phase 2: Threat & Business Logic Plan (Read-Only Source Inspection)
+## Phase 2: Deep Threat & Business Logic Plan (Effectiveness First)
 
-Before writing testcases, inspect the target backend controllers, DTOs, validators, services, and persistence logic across **6 bug-hunting traps**:
+Spend the tokens needed to thoroughly inspect the target backend controllers, DTOs, validators, services, state transitions, calculations, and persistence logic. Do **not** cut corners on code reading — catching real bugs is the priority. Check all **6 bug-hunting traps**:
 
 1. **BOLA / IDOR & Cross-Tenant Leaks:** Route/body takes an `id`, query omits `currentUserId` / `tenantId`.
 2. **BFLA & Missing Auth:** Inconsistent `[Authorize]` across `GET`/`POST`/`PUT`/`DELETE` or admin routes.

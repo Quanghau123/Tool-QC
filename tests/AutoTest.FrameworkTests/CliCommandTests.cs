@@ -651,7 +651,7 @@ public static class CliCommandTests
             Equal("true", auditEdge.StandardOutput.Contains("\"skippedUnresolved\": 1", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security reports skippedUnresolved=1 cleanly");
 
             // 6. Unified `toolqc hunt` runs E2E + Fuzz + SecurityAudit in a single command.
-            ProcessExecutionResult unifiedHunt = await RunCliAsync(runnerDll, repo, ["hunt", "--tags", "fuzz-seed", "--json-summary"]);
+            ProcessExecutionResult unifiedHunt = await RunCliAsync(runnerDll, repo, ["hunt", "--tags", "fuzz-seed", "--sequential-chain", "--json-summary"]);
             Equal("1", unifiedHunt.ExitCode.ToString(), "unified toolqc hunt detects fuzz crash in consolidated run");
             using (JsonDocument huntDoc = JsonDocument.Parse(unifiedHunt.StandardOutput))
             {

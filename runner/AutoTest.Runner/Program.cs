@@ -192,9 +192,9 @@ if (issues.Count > 0)
     return 3;
 }
 
-var (e2eExitCode, e2eResults, htmlReport, junitReport) = await ExecuteRunCoreAsync(options, workspace, artifactsRoot, project, catalogue, env, cases, tags, startedAt, suppressJsonSummary: options.Command == CliCommand.Hunt);
+var (e2eExitCode, e2eResults, htmlReport, junitReport, sharedVariables) = await ExecuteRunCoreAsync(options, workspace, artifactsRoot, project, catalogue, env, cases, tags, startedAt, suppressJsonSummary: options.Command == CliCommand.Hunt);
 if (options.Command == CliCommand.Hunt)
-    return await HuntCommandHandler.ExecuteUnifiedAsync(options, workspace, env, e2eExitCode, e2eResults, htmlReport, junitReport, startedAt);
+    return await HuntCommandHandler.ExecuteUnifiedAsync(options, workspace, env, e2eExitCode, e2eResults, htmlReport, junitReport, startedAt, sharedVariables);
 return e2eExitCode;
 
 static int ExecuteInit(CliOptions options)
@@ -285,7 +285,7 @@ static async Task<IReadOnlyList<ValidationIssue>> ValidatePreflightAsync(
         catalogue: catalogue);
 }
 
-static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlReport, string? JUnitReport)> ExecuteRunCoreAsync(
+static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlReport, string? JUnitReport, IReadOnlyDictionary<string, string>? SharedVariables)> ExecuteRunCoreAsync(
     CliOptions options,
     ResolvedProjectWorkspace workspace,
     string artifactsRoot,
@@ -299,12 +299,13 @@ static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlRe
 {
     Action<string> engineLog = options.JsonOutput ? _ => { } : Console.WriteLine;
     RunResult?[] resultSlots = new RunResult?[cases.Count];
+    Dictionary<string, string>? sharedVariables = null;
     try
     {
         if (options.SequentialChain)
         {
             using RunnerEngine engine = new(project, env, catalogue, engineLog);
-            Dictionary<string, string> sharedVariables = new(StringComparer.OrdinalIgnoreCase);
+            sharedVariables = new(StringComparer.OrdinalIgnoreCase);
             if (!options.JsonOutput)
                 Console.WriteLine($"Chạy chuỗi tuần tự {cases.Count} testcase; dữ liệu save được truyền sang testcase kế tiếp.");
 
@@ -340,7 +341,7 @@ static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlRe
     catch (Exception exception) when (exception is InvalidOperationException or UriFormatException)
     {
         WriteCliError(options.JsonOutput, 2, exception.Message, env);
-        return (2, [], string.Empty, null);
+        return (2, [], string.Empty, null, null);
     }
 
     List<RunResult> results = resultSlots.Where(result => result is not null).Cast<RunResult>().ToList();
@@ -375,13 +376,13 @@ static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlRe
                 junitReport,
                 env));
         }
-        return (exitCode, results, htmlReport, junitReport);
+        return (exitCode, results, htmlReport, junitReport, sharedVariables);
     }
 
     if (junitReport is not null) Console.WriteLine($"Báo cáo JUnit: {junitReport}");
     Console.WriteLine($"Tổng số đã chạy: {results.Count}/{cases.Count}, Thành công: {results.Count - failed}, Thất bại: {failed}");
     Console.WriteLine($"Báo cáo HTML: {htmlReport}");
-    return (exitCode, results, htmlReport, junitReport);
+    return (exitCode, results, htmlReport, junitReport, sharedVariables);
 }
 
 static string ResolveReportBaseDirectory(

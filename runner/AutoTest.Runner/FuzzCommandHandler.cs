@@ -57,7 +57,9 @@ public static class FuzzCommandHandler
         return result.ExitCode;
     }
 
-    internal static async Task<FuzzExecutionResult> ExecuteCoreAsync(CliOptions options)
+    internal static async Task<FuzzExecutionResult> ExecuteCoreAsync(
+        CliOptions options,
+        IReadOnlyDictionary<string, string>? runtimeVariables = null)
     {
         if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage) || session is null)
             return new(errorCode, errorMessage, null, 0, 0, []);
@@ -76,15 +78,15 @@ public static class FuzzCommandHandler
             .GroupBy(item => item.Key)
             .ToDictionary(group => group.Key, group => group.First().Step);
 
-        string? primaryToken = session.Environment.Get("AUTH_TOKEN");
         using HttpClient client = session.CreateHttpClient();
+        string? primaryToken = await session.ResolvePrimaryTokenAsync(client);
         List<FuzzFinding> findings = [];
         int executedCount = 0;
         int skippedUnresolved = 0;
 
         foreach (FuzzMutation mutation in mutations)
         {
-            if (!session.TryResolveTemplate(mutation.Path, out string resolvedPath))
+            if (!session.TryResolveTemplate(mutation.Path, out string resolvedPath, runtimeVariables))
             {
                 skippedUnresolved++;
                 continue;
@@ -93,7 +95,7 @@ public static class FuzzCommandHandler
             string? resolvedBody = null;
             if (mutation.Body is { } body)
             {
-                if (!session.TryResolveTemplate(body.GetRawText(), out resolvedBody))
+                if (!session.TryResolveTemplate(body.GetRawText(), out resolvedBody, runtimeVariables))
                 {
                     skippedUnresolved++;
                     continue;
@@ -105,7 +107,7 @@ public static class FuzzCommandHandler
             if (stepLookup.TryGetValue((mutation.CaseId, mutation.StepName), out StepSpec? seedStep)
                 && !string.IsNullOrWhiteSpace(seedStep.Auth))
             {
-                string? actorToken = session.ResolveActorToken(seedStep, primaryToken);
+                string? actorToken = session.ResolveActorToken(seedStep, primaryToken, runtimeVariables);
                 session.ApplyAuthorizationHeader(request, actorToken);
             }
 

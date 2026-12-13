@@ -26,13 +26,14 @@ internal static class HuntCommandHandler
         IReadOnlyList<RunResult> e2eResults,
         string htmlReport,
         string? junitReport,
-        DateTimeOffset startedAt)
+        DateTimeOffset startedAt,
+        IReadOnlyDictionary<string, string>? runtimeVariables = null)
     {
         if (e2eExitCode == 2)
             return 2;
 
-        FuzzCommandHandler.FuzzExecutionResult fuzz = await FuzzCommandHandler.ExecuteCoreAsync(options);
-        SecurityAuditCommandHandler.SecurityAuditExecutionResult security = await SecurityAuditCommandHandler.ExecuteCoreAsync(options);
+        FuzzCommandHandler.FuzzExecutionResult fuzz = await FuzzCommandHandler.ExecuteCoreAsync(options, runtimeVariables);
+        SecurityAuditCommandHandler.SecurityAuditExecutionResult security = await SecurityAuditCommandHandler.ExecuteCoreAsync(options, runtimeVariables);
 
         int e2eFailed = e2eResults.Count(r => !r.Passed);
         bool fuzzHasFindings = fuzz.ExitCode == 1;
