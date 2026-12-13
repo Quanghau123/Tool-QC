@@ -29,10 +29,47 @@ public static class SecurityAuditCommandHandler
         ("balance", JsonValue.Create(999999)),
     ];
 
+    internal sealed record SecurityAuditExecutionResult(
+        int ExitCode,
+        string? ErrorMessage,
+        string? Project,
+        int ProbedSteps,
+        int SkippedUnresolved,
+        IReadOnlyList<SecurityFinding> Findings);
+
     public static async Task<int> ExecuteAsync(CliOptions options)
     {
-        if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode) || session is null)
-            return errorCode;
+        SecurityAuditExecutionResult result = await ExecuteCoreAsync(options);
+        if (result.ExitCode == 2 && result.ErrorMessage is not null)
+        {
+            ProbeWorkspaceSession.WriteError(options.JsonOutput, 2, result.ErrorMessage);
+            return 2;
+        }
+
+        if (options.JsonOutput)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                project = result.Project,
+                probedSteps = result.ProbedSteps,
+                skippedUnresolved = result.SkippedUnresolved,
+                findingCount = result.Findings.Count,
+                exitCode = result.ExitCode,
+                findings = result.Findings,
+            }, JsonOptions));
+            return result.ExitCode;
+        }
+
+        Console.WriteLine($"Security Audit '{result.Project}': đã kiểm tra {result.ProbedSteps} lượt probe (bỏ qua {result.SkippedUnresolved} bước thiếu biến runtime), phát hiện {result.Findings.Count} nghi vấn.");
+        foreach (SecurityFinding finding in result.Findings)
+            Console.WriteLine($"- [{finding.Kind}] {finding.CaseId} ({finding.Method} {finding.Path}) -> HTTP {finding.Status}: {finding.Detail}");
+        return result.ExitCode;
+    }
+
+    internal static async Task<SecurityAuditExecutionResult> ExecuteCoreAsync(CliOptions options)
+    {
+        if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage) || session is null)
+            return new(errorCode, errorMessage, null, 0, 0, []);
 
         string altTokenEnvKey = string.IsNullOrWhiteSpace(options.AltTokenEnvVar) ? "ALT_AUTH_TOKEN" : options.AltTokenEnvVar;
         string? altToken = session.Environment.Get(altTokenEnvKey);
@@ -90,24 +127,7 @@ public static class SecurityAuditCommandHandler
         }
 
         int exitCode = findings.Count == 0 ? 0 : 1;
-        if (options.JsonOutput)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                project = session.Workspace.ProjectName,
-                probedSteps,
-                skippedUnresolved,
-                findingCount = findings.Count,
-                exitCode,
-                findings,
-            }, JsonOptions));
-            return exitCode;
-        }
-
-        Console.WriteLine($"Security Audit '{session.Workspace.ProjectName}': đã kiểm tra {probedSteps} lượt probe (bỏ qua {skippedUnresolved} bước thiếu biến runtime), phát hiện {findings.Count} nghi vấn.");
-        foreach (SecurityFinding finding in findings)
-            Console.WriteLine($"- [{finding.Kind}] {finding.CaseId} ({finding.Method} {finding.Path}) -> HTTP {finding.Status}: {finding.Detail}");
-        return exitCode;
+        return new(exitCode, null, session.Workspace.ProjectName, probedSteps, skippedUnresolved, findings);
     }
 
     private static async Task ProbeTokenAsync(
@@ -265,7 +285,7 @@ public static class SecurityAuditCommandHandler
         };
     }
 
-    private sealed record SecurityFinding(
+    internal sealed record SecurityFinding(
         string Kind,
         string CaseId,
         string StepName,

@@ -192,7 +192,10 @@ if (issues.Count > 0)
     return 3;
 }
 
-return await ExecuteRunAsync(options, workspace, artifactsRoot, project, catalogue, env, cases, tags, startedAt);
+var (e2eExitCode, e2eResults, htmlReport, junitReport) = await ExecuteRunCoreAsync(options, workspace, artifactsRoot, project, catalogue, env, cases, tags, startedAt, suppressJsonSummary: options.Command == CliCommand.Hunt);
+if (options.Command == CliCommand.Hunt)
+    return await HuntCommandHandler.ExecuteUnifiedAsync(options, workspace, env, e2eExitCode, e2eResults, htmlReport, junitReport, startedAt);
+return e2eExitCode;
 
 static int ExecuteInit(CliOptions options)
 {
@@ -282,7 +285,7 @@ static async Task<IReadOnlyList<ValidationIssue>> ValidatePreflightAsync(
         catalogue: catalogue);
 }
 
-static async Task<int> ExecuteRunAsync(
+static async Task<(int ExitCode, IReadOnlyList<RunResult> Results, string HtmlReport, string? JUnitReport)> ExecuteRunCoreAsync(
     CliOptions options,
     ResolvedProjectWorkspace workspace,
     string artifactsRoot,
@@ -291,7 +294,8 @@ static async Task<int> ExecuteRunAsync(
     EnvironmentStore env,
     List<CaseSpec> cases,
     string[] tags,
-    DateTimeOffset startedAt)
+    DateTimeOffset startedAt,
+    bool suppressJsonSummary)
 {
     Action<string> engineLog = options.JsonOutput ? _ => { } : Console.WriteLine;
     RunResult?[] resultSlots = new RunResult?[cases.Count];
@@ -336,7 +340,7 @@ static async Task<int> ExecuteRunAsync(
     catch (Exception exception) when (exception is InvalidOperationException or UriFormatException)
     {
         WriteCliError(options.JsonOutput, 2, exception.Message, env);
-        return 2;
+        return (2, [], string.Empty, null);
     }
 
     List<RunResult> results = resultSlots.Where(result => result is not null).Cast<RunResult>().ToList();
@@ -357,24 +361,27 @@ static async Task<int> ExecuteRunAsync(
 
     if (options.JsonOutput)
     {
-        Console.WriteLine(RunnerJsonSummaryWriter.SerializeRunSummary(
-            workspace,
-            environmentName,
-            startedAt,
-            DateTimeOffset.Now - startedAt,
-            exitCode,
-            cases.Count,
-            results,
-            htmlReport,
-            junitReport,
-            env));
-        return exitCode;
+        if (!suppressJsonSummary)
+        {
+            Console.WriteLine(RunnerJsonSummaryWriter.SerializeRunSummary(
+                workspace,
+                environmentName,
+                startedAt,
+                DateTimeOffset.Now - startedAt,
+                exitCode,
+                cases.Count,
+                results,
+                htmlReport,
+                junitReport,
+                env));
+        }
+        return (exitCode, results, htmlReport, junitReport);
     }
 
     if (junitReport is not null) Console.WriteLine($"Báo cáo JUnit: {junitReport}");
     Console.WriteLine($"Tổng số đã chạy: {results.Count}/{cases.Count}, Thành công: {results.Count - failed}, Thất bại: {failed}");
     Console.WriteLine($"Báo cáo HTML: {htmlReport}");
-    return exitCode;
+    return (exitCode, results, htmlReport, junitReport);
 }
 
 static string ResolveReportBaseDirectory(

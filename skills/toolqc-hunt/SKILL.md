@@ -1,55 +1,95 @@
 ---
 name: toolqc-hunt
-description: Hunt deep business logic flaws, security vulnerabilities (BOLA/IDOR, BFLA, Mass Assignment), race conditions, workflow bypasses, and boundary crashes with minimal token usage by pairing targeted source analysis with Tool-QC automated probes.
+description: Unified end-to-end API testing & bug-hunting pipeline. In one workflow, initializes/checks the Git-clean workspace, analyzes backend business logic & security traps, authors schema-v2 testcases, executes E2E + Watchdog + zero-token fuzzing + security audit + race barriers via `toolqc hunt`, and triages/reruns until zero bugs remain missed.
 ---
 
-# Tool-QC Business Logic & Vulnerability Hunting
+# Tool-QC Unified E2E & Bug-Hunting Pipeline (`/toolqc-hunt`)
 
-Find real bugs and security holes instead of confirming happy paths. Let the AI analyze source weak spots with minimal tokens, and let the `toolqc` engine execute high-volume fuzzing, security matrixes, and barrier race bursts at zero token cost.
+Run the **entire testing & bug-hunting lifecycle as one unified flow** — from workspace setup and threat/business planning to schema-v2 authoring, live execution (`toolqc hunt`), and failure triage. Never split happy-path E2E from bug hunting.
 
-## The 6 Business Logic & Security Trap Checklist
+---
 
-Inspect the target backend controller, validator, service, and persistence code for these 6 patterns before writing probes:
+## Phase 1: Workspace & Health (`init` + `doctor`)
 
-1. **BOLA / IDOR & Cross-Tenant Leaks (`OWASP API1:2023`):**
-   - Route/body accepts an `id` (`orderId`, `userId`, `cartId`), and service queries by `id` without filtering by `currentUserId` or `tenantId` from JWT.
-   - *Action:* Run `toolqc audit-security --alt-token-env ALT_AUTH_TOKEN --json` with Actor A's resource ID and Actor B's token.
-2. **BFLA & Missing Auth (`OWASP API5:2023`):**
-   - Admin/internal endpoints missing `[Authorize(Roles = ...)]`, or `GET`/`PUT`/`DELETE` verbs having inconsistent auth policies.
-   - *Action:* `toolqc audit-security --json` automatically probes missing-auth and invalid-token access.
-3. **Mass Assignment / Excessive Data Exposure (`OWASP API3:2023`):**
-   - Entity or broad DTO bound directly from request body (`role`, `isAdmin`, `balance`, `status`, `isApproved`), or response returning `passwordHash` / `stackTrace` / unbounded lists.
-   - *Action:* `toolqc audit-security` probes privileged field injection; `ResponseHygieneWatchdog` runs automatically on every `toolqc run`.
-4. **Numeric & Rounding Abuse (`OWASP API6:2023`):**
-   - Negative quantities (`-1`), `0`, `0.0001` rounding to `0`, integer overflow (`int.MaxValue`), or stacking discounts causing negative totals.
-   - *Action:* Write 1 seed happy-path JSON and let `toolqc fuzz --json` mutate all numeric/string/ID fields automatically.
-5. **Workflow Bypass / State Skipping:**
-   - Calling downstream endpoints (`/complete`, `/approve`, `/redeem`) directly while skipping payment/validation steps, or tampering with client-supplied state flags.
-   - *Action:* Add an out-of-order step case calling the final endpoint on an unready state and assert exact rejection + unchanged DB state.
-6. **TOCTOU / Race Condition (`Single-Packet Barrier Burst`):**
-   - Read-then-write without atomic SQL CAS / lock (single-use coupon, last stock, wallet debit, quota cap).
-   - *Action:* Configure a step with `"parallelRequests": 10, "useBarrier": true, "minSuccessCount": 1, "maxSuccessCount": 1` (plus DB check proving non-negative balance/stock).
-
-## Workflow
-
-1. **Locate Weak Spots (Read-Only):** Inspect the target module's controller, DTOs, validators, and service methods for the 6 traps above.
-2. **Seed Minimal Cases:** Ensure at least 1 valid seed testcase exists in the workspace for the target endpoints (using `toolqc-author` schema-v2 rules for finalized suites).
-3. **Run Zero-Token Automated Probes:**
+1. Detect whether a workspace already exists for the current repo (`toolqc list --json`).
+2. If missing, initialize a **Git-clean** external workspace (use `--shared` only when the user asks to commit `./toolqc/`):
    ```powershell
-   toolqc fuzz --tags <tag> --json
-   toolqc audit-security --tags <tag> --json
-   toolqc run --tags <tag> --json-summary
+   toolqc init --name <project-name> --json
    ```
-4. **Verify & Report Real Findings:** Classify every finding (`CRASH_5XX`, `HYGIENE_LEAK`, `MISSING_AUTH`, `POTENTIAL_BOLA_IDOR`, `POTENTIAL_MASS_ASSIGNMENT`, `[Race]` violation, or business invariant failure) with exact reproducible request/response evidence.
+3. Verify live connectivity & config (`API`, `DB`, `Redis`) and never read/print secrets from `.env` or `~/.toolqc/config.json`:
+   ```powershell
+   toolqc doctor --url http://localhost:5000 --json
+   ```
 
-## Safety Rules
+---
 
-- Never run `toolqc fuzz` or `toolqc audit-security` against production (`ALLOW_PRODUCTION` must stay `false`).
-- Preserve created fixtures for inspection; never fabricate findings or weaken assertions.
+## Phase 2: Threat & Business Logic Plan (Read-Only Source Inspection)
+
+Before writing testcases, inspect the target backend controllers, DTOs, validators, services, and persistence logic across **6 bug-hunting traps**:
+
+1. **BOLA / IDOR & Cross-Tenant Leaks:** Route/body takes an `id`, query omits `currentUserId` / `tenantId`.
+2. **BFLA & Missing Auth:** Inconsistent `[Authorize]` across `GET`/`POST`/`PUT`/`DELETE` or admin routes.
+3. **Mass Assignment & Data Exposure:** Direct binding of `role`, `isAdmin`, `isApproved`, `balance`, `status`; or leaked `passwordHash`/`password_hash`/`stackTrace`/unbounded lists.
+4. **Numeric & Rounding Abuse:** `-1`, `0`, `0.0001`, `int.MaxValue`, discount stacking.
+5. **Workflow Bypass / State Skipping:** Calling `/approve`, `/complete`, `/redeem` out of order.
+6. **TOCTOU / Race Condition:** Read-then-write without atomic SQL CAS or distributed lock (double-spend, last stock, quota cap).
+
+Plan **both** happy-path contract/DB/Redis/ES/MQTT assertions **and** adversarial probes for every target endpoint.
+
+---
+
+## Phase 3: Author Schema-v2 Testcases & Preflight
+
+Write/update schema-v2 JSON files in the workspace's `testcases/` directory:
+- Follow `AGENTS.md` naming (`Testcase X: N` with alphabetical filenames by `N` without numeric prefixes).
+- Cover happy paths, `expect.error` catalogue checks, `save` chaining (`--sequential-chain`), DB/Redis verification steps, and **Race Barrier** steps:
+  ```json
+  {
+    "name": "Concurrent burst on single-use resource",
+    "parallelRequests": 10,
+    "useBarrier": true,
+    "minSuccessCount": 1,
+    "maxSuccessCount": 1,
+    "request": { "method": "POST", "path": "/api/redeem", "body": { "code": "PROMO1" } }
+  }
+  ```
+- Validate schema-v2 & coverage before execution:
+  ```powershell
+  toolqc preflight --json
+  ```
+
+---
+
+## Phase 4: Unified Execution (`toolqc hunt`)
+
+Run **all 4 verification engines in one command** (`Preflight` $\rightarrow$ `E2E + ResponseHygieneWatchdog + Race Barrier` $\rightarrow$ `Zero-Token Fuzz` $\rightarrow$ `Security Audit`):
+
+```powershell
+toolqc hunt --url http://localhost:5000 --alt-token-env ALT_AUTH_TOKEN --max-mutations 40 --json-summary
+```
+
+*(For multi-step stateful chains requiring `save` across testcases, add `--sequential-chain`; add `--strict` when enforcing complete coverage manifest.)*
+
+---
+
+## Phase 5: Triage, Fix Test Defects & Re-verify
+
+1. Inspect `e2e.failures`, `fuzz.findings` (`CRASH_5XX`, `HYGIENE_LEAK`), and `securityAudit.findings` (`MISSING_AUTH`, `INVALID_TOKEN_ACCEPTED`, `POTENTIAL_BOLA_IDOR`, `POTENTIAL_MASS_ASSIGNMENT`).
+2. Classify each failure:
+   - **Testcase / Fixture Defect:** Fix the testcase JSON or seed data, then rerun `toolqc hunt --json-summary`.
+   - **Confirmed Backend Bug:** Preserve fixtures (never run cleanup to hide evidence) and report exact reproducible request, expected invariant, actual status/response, and root cause in backend code.
+
+---
+
+## Non-Negotiable Safety Rules
+
+- Never set `ALLOW_PRODUCTION=true` or target production hosts.
+- Never print or commit secret values from `.env` or `~/.toolqc/config.json` (use `${env:VAR}`).
+- Never weaken assertions or skip guards just to make `toolqc hunt` pass.
 
 ## Done when:
-- All 6 trap dimensions have been evaluated against the target module's source code.
-- `toolqc fuzz`, `toolqc audit-security`, and `toolqc run` (including race barriers where applicable) have been executed with concrete evidence reported.
+- Workspace initialized/healthy, schema-v2 testcases pass `preflight`, and `toolqc hunt` ran end-to-end.
+- All testcase defects are fixed and rerun; every confirmed backend bug or security flaw is documented with observed CLI/HTML/JUnit evidence.
 
 ## Next step:
-- Turn any confirmed bug into a permanent regression testcase via `toolqc-author`, or deliver the reproducible defect report to fix the backend.
+- Fix confirmed backend bugs in source code and re-run `toolqc hunt --json-summary` to verify zero regressions.

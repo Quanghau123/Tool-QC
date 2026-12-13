@@ -20,10 +20,47 @@ public static class FuzzCommandHandler
         WriteIndented = true,
     };
 
+    internal sealed record FuzzExecutionResult(
+        int ExitCode,
+        string? ErrorMessage,
+        string? Project,
+        int TotalMutations,
+        int SkippedUnresolved,
+        IReadOnlyList<FuzzFinding> Findings);
+
     public static async Task<int> ExecuteAsync(CliOptions options)
     {
-        if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode) || session is null)
-            return errorCode;
+        FuzzExecutionResult result = await ExecuteCoreAsync(options);
+        if (result.ExitCode == 2 && result.ErrorMessage is not null)
+        {
+            ProbeWorkspaceSession.WriteError(options.JsonOutput, 2, result.ErrorMessage);
+            return 2;
+        }
+
+        if (options.JsonOutput)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                project = result.Project,
+                totalMutations = result.TotalMutations,
+                skippedUnresolved = result.SkippedUnresolved,
+                findingCount = result.Findings.Count,
+                exitCode = result.ExitCode,
+                findings = result.Findings,
+            }, JsonOptions));
+            return result.ExitCode;
+        }
+
+        Console.WriteLine($"Fuzz '{result.Project}': đã bắn {result.TotalMutations} biến thể (bỏ qua {result.SkippedUnresolved} biến thể thiếu biến runtime), phát hiện {result.Findings.Count} vấn đề.");
+        foreach (FuzzFinding finding in result.Findings)
+            Console.WriteLine($"- [{finding.Kind}] {finding.CaseId} ({finding.Field}={finding.Category}) -> HTTP {finding.Status?.ToString() ?? "ERR"}: {finding.Detail}");
+        return result.ExitCode;
+    }
+
+    internal static async Task<FuzzExecutionResult> ExecuteCoreAsync(CliOptions options)
+    {
+        if (!ProbeWorkspaceSession.TryLoad(options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage) || session is null)
+            return new(errorCode, errorMessage, null, 0, 0, []);
 
         bool allowDestructive = session.Environment.Bool("ALLOW_DESTRUCTIVE_TESTS");
         List<CaseSpec> safeCases = session.Cases
@@ -32,10 +69,7 @@ public static class FuzzCommandHandler
 
         IReadOnlyList<FuzzMutation> mutations = ApiFuzzMutator.Generate(safeCases, options.MaxMutations ?? 40);
         if (mutations.Count == 0)
-        {
-            ProbeWorkspaceSession.WriteError(options.JsonOutput, 2, "Không có bước HTTP phù hợp để fuzz (cần có body JSON hoặc query parameter trên testcase không destructive).");
-            return 2;
-        }
+            return new(2, "Không có bước HTTP phù hợp để fuzz (cần có body JSON hoặc query parameter trên testcase không destructive).", session.Workspace.ProjectName, 0, 0, []);
 
         Dictionary<(string CaseId, string StepName), StepSpec> stepLookup = safeCases
             .SelectMany(test => test.Steps.Select(step => (Key: (test.Id, step.Name), Step: step)))
@@ -106,27 +140,10 @@ public static class FuzzCommandHandler
         }
 
         int exitCode = findings.Count == 0 ? 0 : 1;
-        if (options.JsonOutput)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                project = session.Workspace.ProjectName,
-                totalMutations = executedCount,
-                skippedUnresolved,
-                findingCount = findings.Count,
-                exitCode,
-                findings,
-            }, JsonOptions));
-            return exitCode;
-        }
-
-        Console.WriteLine($"Fuzz '{session.Workspace.ProjectName}': đã bắn {executedCount} biến thể (bỏ qua {skippedUnresolved} biến thể thiếu biến runtime), phát hiện {findings.Count} vấn đề.");
-        foreach (FuzzFinding finding in findings)
-            Console.WriteLine($"- [{finding.Kind}] {finding.CaseId} ({finding.Field}={finding.Category}) -> HTTP {finding.Status?.ToString() ?? "ERR"}: {finding.Detail}");
-        return exitCode;
+        return new(exitCode, null, session.Workspace.ProjectName, executedCount, skippedUnresolved, findings);
     }
 
-    private sealed record FuzzFinding(
+    internal sealed record FuzzFinding(
         string Kind,
         string CaseId,
         string StepName,

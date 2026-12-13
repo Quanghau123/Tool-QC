@@ -13,6 +13,7 @@ public enum CliCommand
     Doctor,
     Fuzz,
     AuditSecurity,
+    Hunt,
     Help,
     Version,
 }
@@ -78,6 +79,7 @@ public static class CliArguments
                 "doctor" => CliCommand.Doctor,
                 "fuzz" => CliCommand.Fuzz,
                 "audit-security" => CliCommand.AuditSecurity,
+                "hunt" => CliCommand.Hunt,
                 "help" => CliCommand.Help,
                 _ => throw new InvalidDataException($"Lệnh không được hỗ trợ: '{args[0]}'. Dùng 'toolqc --help' để xem danh sách lệnh."),
             };
@@ -306,6 +308,7 @@ public static class CliArguments
           toolqc list [--tags <a,b>] [--case-ids <id1,id2>] [--json]
           toolqc preflight [--tags <a,b>] [--allow-incomplete-coverage] [--json]
           toolqc run [--url <http://...>] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--json-summary]
+          toolqc hunt [--url <http://...>] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--alt-token-env <ALT_AUTH_TOKEN>] [--max-mutations <40>] [--json-summary]
           toolqc fuzz [--url <http://...>] [--tags <a,b>] [--max-mutations <40>] [--json]
           toolqc audit-security [--url <http://...>] [--tags <a,b>] [--alt-token-env <ALT_AUTH_TOKEN>] [--json]
           toolqc stub <list|start|status|inspect|stop> [name] [--background] [--session <id>] [--json]

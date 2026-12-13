@@ -649,6 +649,16 @@ public static class CliCommandTests
             Equal("1", auditEdge.ExitCode.ToString(), "audit-security detects isAdmin mass assignment without crashing on ${runtimeOrderId}");
             Equal("true", auditEdge.StandardOutput.Contains("POTENTIAL_MASS_ASSIGNMENT", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security detects boolean isAdmin mass assignment");
             Equal("true", auditEdge.StandardOutput.Contains("\"skippedUnresolved\": 1", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security reports skippedUnresolved=1 cleanly");
+
+            // 6. Unified `toolqc hunt` runs E2E + Fuzz + SecurityAudit in a single command.
+            ProcessExecutionResult unifiedHunt = await RunCliAsync(runnerDll, repo, ["hunt", "--tags", "fuzz-seed", "--json-summary"]);
+            Equal("1", unifiedHunt.ExitCode.ToString(), "unified toolqc hunt detects fuzz crash in consolidated run");
+            using (JsonDocument huntDoc = JsonDocument.Parse(unifiedHunt.StandardOutput))
+            {
+                Equal("1", huntDoc.RootElement.GetProperty("e2e").GetProperty("passed").GetInt32().ToString(), "unified hunt ran e2e stage");
+                Equal("true", (huntDoc.RootElement.GetProperty("fuzz").GetProperty("findingCount").GetInt32() > 0).ToString().ToLowerInvariant(), "unified hunt ran fuzz stage");
+                Equal("1", huntDoc.RootElement.GetProperty("securityAudit").GetProperty("findingCount").GetInt32().ToString(), "unified hunt ran securityAudit stage and caught mass assignment");
+            }
         }
         finally
         {

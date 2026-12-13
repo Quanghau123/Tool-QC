@@ -16,10 +16,11 @@ internal sealed record ProbeWorkspaceSession(
     IReadOnlyList<CaseSpec> Cases,
     string BaseUrl)
 {
-    public static bool TryLoad(CliOptions options, out ProbeWorkspaceSession? session, out int errorCode)
+    public static bool TryLoad(CliOptions options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage)
     {
         session = null;
         errorCode = 2;
+        errorMessage = null;
 
         ResolvedProjectWorkspace workspace;
         try
@@ -32,7 +33,7 @@ internal sealed record ProbeWorkspaceSession(
         }
         catch (Exception exception) when (exception is DirectoryNotFoundException or InvalidDataException)
         {
-            WriteError(options.JsonOutput, 2, exception.Message);
+            errorMessage = exception.Message;
             return false;
         }
 
@@ -67,7 +68,7 @@ internal sealed record ProbeWorkspaceSession(
         }
         catch (Exception exception)
         {
-            WriteError(options.JsonOutput, 2, SecretRedactor.Redact(exception.Message, env));
+            errorMessage = SecretRedactor.Redact(exception.Message, env);
             return false;
         }
     }

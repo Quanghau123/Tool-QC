@@ -1,12 +1,9 @@
 # Tool-QC Plugin Rules
 
-Load the relevant skill on demand before running, initializing, or authoring Tool-QC testcases:
+Load the relevant skill on demand:
 
-- `skills/toolqc-init/SKILL.md` — Initialize a Git-clean external workspace (`~/.toolqc/workspaces/<project>`) or `--shared` `./toolqc/` in a backend repo.
-- `skills/toolqc-run/SKILL.md` — Diagnose via `toolqc doctor`, configure via `toolqc config`, run `list`/`preflight`/`run --json-summary`, and verify reruns.
-- `skills/toolqc-author/SKILL.md` — Author, migrate, or review adversarial schema-v2 JSON testcases and coverage manifests.
-- `skills/toolqc-hunt/SKILL.md` — Hunt business logic flaws, BOLA/IDOR, Mass Assignment, race conditions, and boundary crashes via `toolqc fuzz` & `toolqc audit-security`.
-- `skills/toolqc-tools/SKILL.md` — Use `toolqc stub`, `toolqc scan-messages`, `toolqc ui`, `AutoTest.Generator`, and `AutoTest.UnitX`.
+- `skills/toolqc-hunt/SKILL.md` (`/toolqc-hunt`) — **Unified End-to-End Test & Bug-Hunting Pipeline**: `init`/`doctor` $\rightarrow$ business & security trap analysis $\rightarrow$ schema-v2 authoring & `preflight` $\rightarrow$ single-command `toolqc hunt` (`run` + `ResponseHygieneWatchdog` + `Race Barrier` + `fuzz` + `audit-security`) $\rightarrow$ triage & rerun.
+- `skills/toolqc-tools/SKILL.md` (`/toolqc-tools`) — Companion utilities: `toolqc ui`, `toolqc stub`, `toolqc scan-messages`, `AutoTest.Generator`, and `AutoTest.UnitX`.
 
 ## Non-Negotiable Safety & Evidence Guards
 
