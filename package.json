@@ -1,0 +1,21 @@
+{
+  "private": true,
+  "scripts": {
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bootstrap.ps1",
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-ui.ps1",
+    "ui": "npm run start",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1",
+    "test:framework": "dotnet run --project tests/AutoTest.FrameworkTests/AutoTest.FrameworkTests.csproj -c Release",
+    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File toolqc.ps1 test",
+    "generate": "powershell -NoProfile -ExecutionPolicy Bypass -File toolqc.ps1 generate",
+    "coverage:analyze": "powershell -NoProfile -ExecutionPolicy Bypass -File toolqc.ps1 coverage",
+    "test:e2e": "playwright test",
+    "format": "prettier --write runner/AutoTest.Web/wwwroot/**/*.{html,js,css}",
+    "check-format": "prettier --check runner/AutoTest.Web/wwwroot/**/*.{html,js,css}"
+  },
+  "devDependencies": {
+    "@playwright/mcp": "0.0.84",
+    "@playwright/test": "1.57.0",
+    "prettier": "^3.6.2"
+  }
+}

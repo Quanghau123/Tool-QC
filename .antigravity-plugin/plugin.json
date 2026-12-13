@@ -1,0 +1,14 @@
+{
+  "name": "tool-qc",
+  "displayName": "Tool-QC",
+  "version": "1.0.0",
+  "description": "Portable project-local API automation skills and CLI workflows for HTTP, PostgreSQL, Redis, Elasticsearch, MQTT, and HTTP Stub testing.",
+  "author": {
+    "name": "Tool-QC"
+  },
+  "suggestedPrompts": [
+    "Use toolqc-init to set up a ./toolqc workspace in this backend repository",
+    "Use toolqc-run to run preflight and smoke regression with JSON summary",
+    "Use toolqc-author to design adversarial schema-v2 API testcases for this module"
+  ]
+}

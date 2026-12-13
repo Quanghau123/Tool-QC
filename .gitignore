@@ -1,0 +1,48 @@
+# Local configuration and secrets
+.env
+*.local.*
+*.tokens.ps1
+*.bak
+
+# Unified generated output
+.artifacts/
+
+# Legacy generated-output locations; retained so existing local runs stay ignored
+TestResults/
+test-results/
+integration-results/
+message-results/
+reports/
+
+# Temporary diagnostics and tool state
+.tmp*
+*.log
+.build-verify/
+.dotnet-home/
+.dotnet_cli_home/
+tsconfig.json.agent-lsp-backup
+
+# Testcase authoring scratch files; committed JSON testcases remain source code
+projects/*/testcases/**/*.working
+projects/*/testcases/**/*.working.json
+projects/*/testcases/**/*.tmp
+tests/fixtures/**/project.local.json
+
+# Project-specific configurations and testcases are local-only.
+# Keep only the reusable project template under version control.
+projects/*/
+!projects/project-template/
+!projects/project-template/**
+
+# Local agent worktrees and code-analysis caches
+.claude/worktrees/
+.tdq-worktrees/
+graphify-out/
+/docs/tdq/
+
+# Build output
+bin/
+obj/
+
+# Node development dependencies
+node_modules/

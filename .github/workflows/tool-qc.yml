@@ -1,0 +1,50 @@
+name: Tool-QC CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Optional project name under projects/
+        required: false
+        default: project-template
+      tags:
+        description: Optional comma-separated tags
+        required: false
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    env:
+      ALLOW_PRODUCTION: "false"
+      ALLOW_DESTRUCTIVE_TESTS: "false"
+      JUNIT_REPORT_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build solution
+        run: dotnet build ApiAutoTest.sln -c Release
+      - name: Run framework and CLI tests
+        run: dotnet run --project tests/AutoTest.FrameworkTests/AutoTest.FrameworkTests.csproj -c Release --no-build
+      - name: Preflight project-template
+        run: dotnet run --project runner/AutoTest.Runner/AutoTest.Runner.csproj -c Release --no-build -- preflight --project project-template --json
+      - name: Install Playwright Chromium and run Web UI E2E
+        run: |
+          npm ci
+          npx playwright install chromium
+          npm run test:e2e
+      - name: Pack dotnet tool smoke check
+        run: dotnet pack runner/AutoTest.Runner/AutoTest.Runner.csproj -c Release -o .artifacts/nupkg
+      - name: Upload Playwright trace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-artifacts
+          path: test-results

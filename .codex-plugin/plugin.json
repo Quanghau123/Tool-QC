@@ -1,0 +1,6 @@
+{
+  "name": "tool-qc",
+  "version": "1.0.0",
+  "description": "Portable project-local API automation skills and CLI workflows for HTTP, PostgreSQL, Redis, Elasticsearch, MQTT, and HTTP Stub testing.",
+  "skills": "./skills/"
+}

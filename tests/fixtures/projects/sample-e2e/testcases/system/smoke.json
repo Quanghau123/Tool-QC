@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "project": "sample-e2e",
+  "cases": [
+    {
+      "id": "sample.health-smoke",
+      "name": "Testcase 1: Kiểm tra dịch vụ mẫu sẵn sàng",
+      "tags": ["smoke", "system"],
+      "destructive": false,
+      "steps": [
+        {
+          "name": "Gọi health endpoint mẫu",
+          "request": {
+            "method": "GET",
+            "path": "/health"
+          },
+          "expect": {
+            "status": 200
+          }
+        }
+      ],
+      "coverage": {
+        "sourceVerification": {
+          "files": ["health-endpoint"],
+          "verifiedAt": "2026-01-01T00:00:00Z",
+          "contractVersion": "v1"
+        },
+        "contract": { "status": "covered", "evidenceSteps": ["Gọi health endpoint mẫu"] },
+        "validation": { "status": "covered", "evidenceSteps": ["Gọi health endpoint mẫu"] },
+        "authentication": { "status": "notApplicable", "reason": "Public health endpoint." },
+        "scope": { "status": "notApplicable", "reason": "No resource scope." },
+        "integrity": { "status": "notApplicable", "reason": "Read-only request." },
+        "lifecycle": { "status": "notApplicable", "reason": "Stateless check." },
+        "concurrency": { "status": "notApplicable", "reason": "Non-contended endpoint." },
+        "reporting": { "status": "covered", "evidenceSteps": ["Gọi health endpoint mẫu"] }
+      }
+    }
+  ]
+}
