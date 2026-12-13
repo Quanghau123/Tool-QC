@@ -14,6 +14,8 @@ public static class WebWorkspaceTests
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), $"toolqc-web-ws-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
+        string? previousUserConfigDir = Environment.GetEnvironmentVariable("TOOLQC_USER_CONFIG_DIR");
+        Environment.SetEnvironmentVariable("TOOLQC_USER_CONFIG_DIR", Path.Combine(tempRoot, "user-toolqc"));
         try
         {
             TestSingleProjectWorkspaceMode(tempRoot, repositoryRoot);
@@ -22,6 +24,7 @@ public static class WebWorkspaceTests
         }
         finally
         {
+            Environment.SetEnvironmentVariable("TOOLQC_USER_CONFIG_DIR", previousUserConfigDir);
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }

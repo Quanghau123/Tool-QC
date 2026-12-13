@@ -161,6 +161,7 @@ public static class TestcaseValidator
             {
                 if (step.Request is not null || step.Save is not null || step.Retry is not null || step.ParallelRequests is not null)
                     issues.Add(new(location, "concurrentRequests xung đột với request/save/retry/parallelRequests cấp bước."));
+                ValidateRaceBounds(location, step, step.ConcurrentRequests.Count, issues);
                 foreach (ConcurrentRequestSpec concurrent in step.ConcurrentRequests)
                 {
                     StepSpec child = new(concurrent.Name, concurrent.Auth, concurrent.AuthToken,
@@ -188,7 +189,10 @@ public static class TestcaseValidator
             if (step.Request.Body is not null && step.Request.Form is not null) issues.Add(new(location, "Không được gửi đồng thời body JSON và form."));
             if (step.Request.Body is not null && step.Request.RawBody is not null) issues.Add(new(location, "Không được gửi đồng thời body và rawBody."));
             if (step.Request.Form is not null && step.Request.RawBody is not null) issues.Add(new(location, "Không được gửi đồng thời form và rawBody."));
-            if (!cleanup && step.Expect is null) issues.Add(new(location, "Thiếu expect."));
+            bool hasRaceInvariants = step.MaxSuccessCount is not null || step.MinSuccessCount is not null;
+            if (hasRaceInvariants)
+                ValidateRaceBounds(location, step, step.ParallelRequests ?? 1, issues);
+            if (!cleanup && !hasRaceInvariants && step.Expect is null) issues.Add(new(location, "Thiếu expect."));
             if (step.Expect is { Status: not null, StatusOneOf: { Length: > 0 } }) issues.Add(new(location, "Chỉ khai báo một trong status hoặc statusOneOf."));
             if (step.Expect is { Error: { } error })
                 ValidateErrorExpectation(location, step, error, catalogue, issues);
@@ -291,5 +295,19 @@ public static class TestcaseValidator
             if (assertion.Matches is not null) yield return assertion.Matches;
             foreach (JsonElement value in assertion.OneOf ?? []) yield return value.GetRawText();
         }
+    }
+
+    private static void ValidateRaceBounds(string location, StepSpec step, int batchSize, List<ValidationIssue> issues)
+    {
+        if (step.MinSuccessCount is < 0)
+            issues.Add(new(location, "minSuccessCount không được âm."));
+        if (step.MaxSuccessCount is < 0)
+            issues.Add(new(location, "maxSuccessCount không được âm."));
+        if (step.MinSuccessCount is { } min && step.MaxSuccessCount is { } max && min > max)
+            issues.Add(new(location, "minSuccessCount không được lớn hơn maxSuccessCount."));
+        if (step.MinSuccessCount is { } minBound && minBound > batchSize)
+            issues.Add(new(location, $"minSuccessCount ({minBound}) vượt quá số request đồng thời ({batchSize})."));
+        if (step.MaxSuccessCount is { } maxBound && maxBound > batchSize)
+            issues.Add(new(location, $"maxSuccessCount ({maxBound}) vượt quá số request đồng thời ({batchSize})."));
     }
 }

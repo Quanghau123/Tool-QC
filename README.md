@@ -18,6 +18,11 @@
 3. **Bộ công cụ bổ trợ cho QC & Dev:**
    - **`toolqc scan-messages` (`AutoTest.MessageScanner`):** Quét read-only source backend tìm key `Mes.*`, đối chiếu bản dịch `vi`/`en`, phát hiện hard-code message / mã lỗi chưa đăng ký và xuất Excel (`Messages` + `Audit`).
    - **`toolqc doctor` & `toolqc config`:** Kiểm tra nhanh kết nối API/DB/Redis và quản lý cấu hình dùng chung tại `~/.toolqc/config.json`.
+   - **Săn lỗi bảo mật & Logic nghiệp vụ (`toolqc fuzz`, `toolqc audit-security`, `ResponseHygieneWatchdog`, `useBarrier`):**
+     - `ResponseHygieneWatchdog`: Tự động rà soát mọi HTTP response để bắt lộ stack trace, trường nhạy cảm (`passwordHash`, `salt`, `connectionString`...) và danh sách không phân trang (`> 500` items).
+     - `toolqc fuzz`: Đột biến boundary/type/injection không tốn LLM token từ testcase hiện có để phát hiện lỗi 5xx.
+     - `toolqc audit-security`: Tự động kiểm tra `MISSING_AUTH`, `INVALID_TOKEN_ACCEPTED`, `POTENTIAL_BOLA_IDOR` (`--alt-token-env`) và `POTENTIAL_MASS_ASSIGNMENT`.
+     - Race Condition Barrier (`useBarrier`, `minSuccessCount`, `maxSuccessCount`): Đồng bộ phát nổ đồng thời qua `TaskCompletionSource` để kiểm tra TOCTOU / double-spend.
    - **Web UI (`toolqc ui` / `AutoTest.Web`):** Chọn/chạy testcase, xem lịch sử & báo cáo, dựng chuỗi API không cần viết JSON (**API Builder**), kiểm bảng quyết định số học (**UnitX**), sinh bản nháp testcase từ controller .NET (**Generator**), và vẽ sơ đồ kiến trúc (**Archify**).
    - **Load Testing (`AutoTest.LoadTesting` + JMeter):** Launcher JMeter và phân tích JSONL / `Server-Timing`.
 
@@ -75,6 +80,10 @@ toolqc run --url http://localhost:5000 --json-summary
 # 4. Kiểm tra nghiêm ngặt schema-v2 & coverage manifest trước khi chốt suite / CI
 toolqc preflight --json
 toolqc run --strict --tags smoke --json-summary
+
+# 5. Săn lỗi tự động (Fuzzing biên & Audit bảo mật IDOR/Auth/Mass Assignment)
+toolqc fuzz --max-mutations 40 --json-summary
+toolqc audit-security --alt-token-env ALT_AUTH_TOKEN --json-summary
 ```
 
 ### 3. Quản lý cấu hình tập trung & công cụ bổ trợ

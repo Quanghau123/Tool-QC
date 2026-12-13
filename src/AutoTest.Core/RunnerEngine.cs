@@ -142,10 +142,27 @@ public sealed class RunnerEngine : IDisposable
                 throw new InvalidDataException($"Bước '{step.Name}' dùng concurrentRequests không được khai báo request, parallelRequests, retry hoặc save ở cấp bước.");
             if (step.ConcurrentRequests.Count > 1000)
                 throw new InvalidDataException($"Bước '{step.Name}' hỗ trợ tối đa 1000 request đồng thời.");
-            var requests = step.ConcurrentRequests.Select((item, index) =>
+
+            bool invariantMode = step.MaxSuccessCount is not null || step.MinSuccessCount is not null;
+            ValidateRaceBounds(step, step.ConcurrentRequests.Count);
+            if (step.ConcurrentRequests.Any(item => !string.IsNullOrWhiteSpace(item.Auth) && string.IsNullOrWhiteSpace(item.AuthToken)))
+                await ResolveAuthenticationTokenAsync(cancellationToken);
+
+            TaskCompletionSource? barrier = step.UseBarrier || invariantMode ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            int readyCount = 0;
+            int totalRequests = step.ConcurrentRequests.Count;
+
+            var requests = step.ConcurrentRequests.Select(async (item, index) =>
             {
+                if (barrier is not null)
+                {
+                    if (Interlocked.Increment(ref readyCount) == totalRequests)
+                        barrier.TrySetResult();
+                    await barrier.Task.WaitAsync(cancellationToken);
+                }
+
                 var requestStep = new StepSpec(
-                    $"{step.Name} — {item.Name} ({index + 1}/{step.ConcurrentRequests.Count})",
+                    $"{step.Name} — {item.Name} ({index + 1}/{totalRequests})",
                     item.Auth,
                     item.AuthToken,
                     item.Request,
@@ -155,26 +172,18 @@ public sealed class RunnerEngine : IDisposable
                     null,
                     null);
                 var requestResults = new List<StepRunResult>();
-                return RunStepAsync(
+                await RunStepAsync(
                     requestStep,
                     new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase),
                     cancellationToken,
-                    requestResults).ContinueWith(task =>
-                    {
-                        if (task.IsFaulted) throw task.Exception!.InnerException ?? task.Exception;
-                        return requestResults.Single();
-                    }, cancellationToken, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    requestResults,
+                    assertions: !invariantMode);
+                return requestResults.Single();
             }).ToArray();
-            try
-            {
-                results.AddRange(await Task.WhenAll(requests));
-            }
-            catch
-            {
-                foreach (var request in requests.Where(x => x.IsCompletedSuccessfully))
-                    results.Add(request.Result);
-                throw;
-            }
+
+            StepRunResult[] completed = await AwaitConcurrentBatchAsync(requests, results);
+            if (invariantMode)
+                VerifyRaceInvariants(step, completed);
             return;
         }
         if (step.ConcurrentRequests is { Count: 0 })
@@ -198,22 +207,77 @@ public sealed class RunnerEngine : IDisposable
         if (step.Request.Database is not null)
             throw new InvalidDataException($"Bước '{step.Name}' không hỗ trợ parallelRequests cho PostgreSQL.");
 
+        bool parallelInvariantMode = step.MaxSuccessCount is not null || step.MinSuccessCount is not null;
+        ValidateRaceBounds(step, parallelRequests);
+        if (!string.IsNullOrWhiteSpace(step.Auth) && string.IsNullOrWhiteSpace(step.AuthToken))
+            await ResolveAuthenticationTokenAsync(cancellationToken);
+
+        TaskCompletionSource? parallelBarrier = step.UseBarrier || parallelInvariantMode ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        int parallelReady = 0;
+
         var attempts = Enumerable.Range(1, parallelRequests).Select(async attempt =>
         {
+            if (parallelBarrier is not null)
+            {
+                if (Interlocked.Increment(ref parallelReady) == parallelRequests)
+                    parallelBarrier.TrySetResult();
+                await parallelBarrier.Task.WaitAsync(cancellationToken);
+            }
+
             var attemptResults = new List<StepRunResult>();
-            await RunStepAsync(step with { Name = $"{step.Name} (request {attempt}/{parallelRequests})", ParallelRequests = null }, new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase), cancellationToken, attemptResults);
+            await RunStepAsync(
+                step with { Name = $"{step.Name} (request {attempt}/{parallelRequests})", ParallelRequests = null },
+                new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase),
+                cancellationToken,
+                attemptResults,
+                assertions: !parallelInvariantMode);
             return attemptResults.Single();
         }).ToArray();
+
+        StepRunResult[] parallelCompleted = await AwaitConcurrentBatchAsync(attempts, results);
+        if (parallelInvariantMode)
+            VerifyRaceInvariants(step, parallelCompleted);
+    }
+
+    private static async Task<StepRunResult[]> AwaitConcurrentBatchAsync(Task<StepRunResult>[] tasks, List<StepRunResult> results)
+    {
         try
         {
-            results.AddRange(await Task.WhenAll(attempts));
+            StepRunResult[] completed = await Task.WhenAll(tasks);
+            results.AddRange(completed);
+            return completed;
         }
         catch
         {
-            foreach (var attempt in attempts.Where(x => x.IsCompletedSuccessfully))
-                results.Add(attempt.Result);
+            foreach (Task<StepRunResult> task in tasks.Where(x => x.IsCompletedSuccessfully))
+                results.Add(task.Result);
             throw;
         }
+    }
+
+    private static void ValidateRaceBounds(StepSpec step, int batchSize)
+    {
+        if (step.MinSuccessCount is < 0 || step.MaxSuccessCount is < 0)
+            throw new InvalidDataException($"Bước '{step.Name}': minSuccessCount và maxSuccessCount không được âm.");
+        if (step.MinSuccessCount is { } min && step.MaxSuccessCount is { } max && min > max)
+            throw new InvalidDataException($"Bước '{step.Name}': minSuccessCount ({min}) không được lớn hơn maxSuccessCount ({max}).");
+        if (step.MinSuccessCount is { } minBound && minBound > batchSize)
+            throw new InvalidDataException($"Bước '{step.Name}': minSuccessCount ({minBound}) vượt quá số request đồng thời ({batchSize}).");
+        if (step.MaxSuccessCount is { } maxBound && maxBound > batchSize)
+            throw new InvalidDataException($"Bước '{step.Name}': maxSuccessCount ({maxBound}) vượt quá số request đồng thời ({batchSize}).");
+    }
+
+    private static void VerifyRaceInvariants(StepSpec step, StepRunResult[] completed)
+    {
+        int serverErrors = completed.Count(item => item.ActualStatus >= 500);
+        if (serverErrors > 0)
+            throw new InvalidOperationException($"[Race] Bước '{step.Name}' phát sinh {serverErrors} lỗi HTTP 5xx khi chạy đồng thời.");
+
+        int successCount = completed.Count(item => item.ActualStatus is >= 200 and < 300);
+        if (step.MaxSuccessCount is { } max && successCount > max)
+            throw new InvalidOperationException($"[Race] Bước '{step.Name}' vi phạm giới hạn đồng thời: có {successCount} request thành công (tối đa cho phép {max}).");
+        if (step.MinSuccessCount is { } min && successCount < min)
+            throw new InvalidOperationException($"[Race] Bước '{step.Name}' chỉ có {successCount} request thành công (tối thiểu mong đợi {min}).");
     }
 
     private string ResolveTemplate(string input, IReadOnlyDictionary<string, string> variables)

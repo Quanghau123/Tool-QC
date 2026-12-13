@@ -11,6 +11,8 @@ public enum CliCommand
     ScanMessages,
     Config,
     Doctor,
+    Fuzz,
+    AuditSecurity,
     Help,
     Version,
 }
@@ -35,6 +37,8 @@ public sealed record CliOptions(
     string? OutputPath,
     string? SessionId,
     string? UrlOverride,
+    string? AltTokenEnvVar,
+    int? MaxMutations,
     bool SharedInRepo,
     bool StrictMode,
     bool Background,
@@ -72,6 +76,8 @@ public static class CliArguments
                 "scan-messages" => CliCommand.ScanMessages,
                 "config" => CliCommand.Config,
                 "doctor" => CliCommand.Doctor,
+                "fuzz" => CliCommand.Fuzz,
+                "audit-security" => CliCommand.AuditSecurity,
                 "help" => CliCommand.Help,
                 _ => throw new InvalidDataException($"Lệnh không được hỗ trợ: '{args[0]}'. Dùng 'toolqc --help' để xem danh sách lệnh."),
             };
@@ -135,6 +141,8 @@ public static class CliArguments
         string? outputPath = null;
         string? sessionId = null;
         string? urlOverride = null;
+        string? altTokenEnvVar = null;
+        int? maxMutations = null;
         bool sharedInRepo = false;
         bool strictMode = false;
         bool background = false;
@@ -197,6 +205,15 @@ public static class CliArguments
                     break;
                 case "--url":
                     urlOverride = RequireValue(args, ref index, flag);
+                    break;
+                case "--alt-token-env":
+                    altTokenEnvVar = RequireValue(args, ref index, flag);
+                    break;
+                case "--max-mutations":
+                    string rawMax = RequireValue(args, ref index, flag);
+                    if (!int.TryParse(rawMax, out int parsedMax) || parsedMax < 1)
+                        throw new InvalidDataException($"Giá trị --max-mutations không hợp lệ: '{rawMax}'.");
+                    maxMutations = parsedMax;
                     break;
                 case "--port":
                     string rawPort = RequireValue(args, ref index, flag);
@@ -265,6 +282,8 @@ public static class CliArguments
             outputPath,
             sessionId,
             urlOverride,
+            altTokenEnvVar,
+            maxMutations,
             sharedInRepo,
             strictMode,
             background,
@@ -287,6 +306,8 @@ public static class CliArguments
           toolqc list [--tags <a,b>] [--case-ids <id1,id2>] [--json]
           toolqc preflight [--tags <a,b>] [--allow-incomplete-coverage] [--json]
           toolqc run [--url <http://...>] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--json-summary]
+          toolqc fuzz [--url <http://...>] [--tags <a,b>] [--max-mutations <40>] [--json]
+          toolqc audit-security [--url <http://...>] [--tags <a,b>] [--alt-token-env <ALT_AUTH_TOKEN>] [--json]
           toolqc stub <list|start|status|inspect|stop> [name] [--background] [--session <id>] [--json]
           toolqc scan-messages --source <dir> [--catalogue <project.json>] [--output <file.xlsx>] [--json]
           toolqc ui [--port <5080>] [--no-browser]
@@ -303,7 +324,7 @@ public static class CliArguments
         """;
 
     private static CliOptions DefaultFor(CliCommand command)
-        => new(command, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, false, false, false, false, false, false, false, 5080, false);
+        => new(command, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, false, false, false, false, false, false, false, 5080, false);
 
     private static string RequireValue(string[] args, ref int index, string flag)
     {

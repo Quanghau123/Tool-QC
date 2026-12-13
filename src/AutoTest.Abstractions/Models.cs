@@ -50,7 +50,7 @@ public sealed record CoverageSpec(
     CoverageItemSpec? Reporting);
 public sealed record SourceVerificationSpec(string[]? Files, string? VerifiedAt, string? ContractVersion);
 public sealed record CoverageItemSpec(string Status, string[]? EvidenceSteps, string? Reason);
-public sealed record StepSpec(string Name, string? Auth, string? AuthToken, RequestSpec? Request, ExpectSpec? Expect, Dictionary<string, string>? Save, RetrySpec? Retry, int? ParallelRequests, List<ConcurrentRequestSpec>? ConcurrentRequests);
+public sealed record StepSpec(string Name, string? Auth, string? AuthToken, RequestSpec? Request, ExpectSpec? Expect, Dictionary<string, string>? Save, RetrySpec? Retry, int? ParallelRequests, List<ConcurrentRequestSpec>? ConcurrentRequests, int? MaxSuccessCount = null, int? MinSuccessCount = null, bool UseBarrier = false);
 public sealed record RetrySpec(int? TimeoutMs, int? IntervalMs);
 public sealed record RequestSpec(string? Method, string? Path, JsonElement? Body, Dictionary<string, string>? Form, Dictionary<string, string>? Headers, MqttRequestSpec? Mqtt, DatabaseRequestSpec? Database, HttpStubRequestSpec? HttpStub = null, string? RawBody = null, ElasticsearchRequestSpec? Elasticsearch = null, RedisRequestSpec? Redis = null, MultipartRequestSpec? Multipart = null);
 public sealed record MultipartRequestSpec(Dictionary<string, string>? Fields, List<MultipartFileSpec>? Files);

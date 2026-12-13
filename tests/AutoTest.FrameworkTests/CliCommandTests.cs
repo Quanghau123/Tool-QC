@@ -29,6 +29,7 @@ public static class CliCommandTests
             await TestSafetyGuardsAndLegacyCompatibilityAsync(runnerDll, tempRoot, repositoryRoot);
             await TestStubAndScanMessagesCommandsAsync(runnerDll, tempRoot);
             await TestGitCleanConfigDoctorAndQuickRunAsync(runnerDll, tempRoot);
+            await TestBugHuntingWatchdogFuzzSecurityAndRaceAsync(runnerDll, tempRoot);
         }
         finally
         {
@@ -431,6 +432,223 @@ public static class CliCommandTests
 
             ProcessExecutionResult strictRun = await RunCliAsync(runnerDll, repo, ["run", "--url", $"http://127.0.0.1:{port}", "--strict", "--json-summary"]);
             Equal("3", strictRun.ExitCode.ToString(), "run --strict without coverage exits 3");
+        }
+        finally
+        {
+            serverCts.Cancel();
+            listener.Stop();
+            try { await serverTask; } catch { }
+        }
+    }
+
+    private static async Task TestBugHuntingWatchdogFuzzSecurityAndRaceAsync(string runnerDll, string root)
+    {
+        int port = ReserveLoopbackPort();
+        using HttpListener listener = new();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        using CancellationTokenSource serverCts = new();
+        int raceCounter = 0;
+        int raceAllowed = 1;
+        Task serverTask = Task.Run(async () =>
+        {
+            while (!serverCts.Token.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync().WaitAsync(serverCts.Token); }
+                catch { break; }
+
+                string path = ctx.Request.Url?.AbsolutePath ?? "/";
+                string reqBody;
+                using (StreamReader reader = new(ctx.Request.InputStream, Encoding.UTF8))
+                    reqBody = await reader.ReadToEndAsync();
+
+                int status = 200;
+                string resp = """{"ok":true}""";
+                if (path == "/leak")
+                {
+                    resp = """{"user":"alice","passwordHash":"$2a$10$leakedhash"}""";
+                }
+                else if (path == "/orders")
+                {
+                    if (reqBody.Contains("-1", StringComparison.Ordinal))
+                    {
+                        status = 500;
+                        resp = """{"error":"unhandled negative amount"}""";
+                    }
+                    else if (reqBody.Contains("\"isAdmin\":true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        status = 201;
+                        resp = """{"id":1,"status":"created","isAdmin":true}""";
+                    }
+                    else
+                    {
+                        status = 201;
+                        resp = """{"id":1,"status":"created"}""";
+                    }
+                }
+                else if (path == "/private/doc")
+                {
+                    // Vulnerable: accepts missing/alt token with 200 OK.
+                    status = 200;
+                    resp = """{"secret":"doc-content"}""";
+                }
+                else if (path == "/redeem")
+                {
+                    int hit = Interlocked.Increment(ref raceCounter);
+                    status = hit <= raceAllowed ? 200 : 409;
+                    resp = status == 200 ? """{"won":true}""" : """{"won":false}""";
+                }
+
+                byte[] bytes = Encoding.UTF8.GetBytes(resp);
+                ctx.Response.StatusCode = status;
+                ctx.Response.ContentType = "application/json";
+                await ctx.Response.OutputStream.WriteAsync(bytes, serverCts.Token);
+                ctx.Response.Close();
+            }
+        });
+
+        try
+        {
+            string repo = Path.Combine(root, "hunt-repo");
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
+            Equal("0", (await RunCliAsync(runnerDll, repo, ["init", "--name", "hunt-demo", "--json"])).ExitCode.ToString(), "hunt init exits 0");
+
+            string wsDir = Path.Combine(root, "user-toolqc", "workspaces", "hunt-demo");
+            File.WriteAllText(Path.Combine(wsDir, ".env"), $"""
+                TEST_ENV=local
+                API_BASE_URL=http://127.0.0.1:{port}
+                AUTH_TOKEN=primary-token
+                ALT_AUTH_TOKEN=other-user-token
+                ALLOW_DESTRUCTIVE_TESTS=true
+                """);
+
+            File.WriteAllText(Path.Combine(wsDir, "testcases", "smoke.json"), """
+                {
+                  "schemaVersion": 2,
+                  "project": "hunt-demo",
+                  "cases": [
+                    {
+                      "id": "hunt.watchdog-leak",
+                      "name": "Testcase 1: Watchdog bắt rò rỉ passwordHash",
+                      "tags": ["watchdog"],
+                      "destructive": false,
+                      "steps": [
+                        {
+                          "name": "Gọi API bị lộ trường nhạy cảm",
+                          "request": { "method": "GET", "path": "/leak" },
+                          "expect": { "status": 200 }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "hunt.fuzz-seed",
+                      "name": "Testcase 2: Seed tạo đơn để fuzz",
+                      "tags": ["fuzz-seed"],
+                      "destructive": true,
+                      "steps": [
+                        {
+                          "name": "Tạo đơn hợp lệ",
+                          "request": { "method": "POST", "path": "/orders", "body": { "amount": 10 } },
+                          "expect": { "status": 201 }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "hunt.sec-seed",
+                      "name": "Testcase 3: Seed endpoint có auth để kiểm BOLA",
+                      "tags": ["sec-seed"],
+                      "destructive": false,
+                      "steps": [
+                        {
+                          "name": "Đọc tài liệu riêng tư",
+                          "auth": "user",
+                          "authToken": "${env:AUTH_TOKEN}",
+                          "request": { "method": "GET", "path": "/private/doc" },
+                          "expect": { "status": 200 }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "hunt.race-redeem",
+                      "name": "Testcase 4: Kiểm tra Race Condition với barrier",
+                      "tags": ["race"],
+                      "destructive": true,
+                      "steps": [
+                        {
+                          "name": "Đổi quà đồng thời 6 luồng",
+                          "parallelRequests": 6,
+                          "useBarrier": true,
+                          "minSuccessCount": 1,
+                          "maxSuccessCount": 1,
+                          "request": { "method": "POST", "path": "/redeem", "body": { "code": "GIFT1" } },
+                          "expect": { "status": 200 }
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """);
+
+            // 1. ResponseHygieneWatchdog catches leaked passwordHash.
+            ProcessExecutionResult watchdogRun = await RunCliAsync(runnerDll, repo, ["run", "--tags", "watchdog", "--json-summary"]);
+            Equal("1", watchdogRun.ExitCode.ToString(), "watchdog leak exits 1");
+            Equal("true", watchdogRun.StandardOutput.Contains("passwordHash", StringComparison.OrdinalIgnoreCase).ToString().ToLowerInvariant(), "watchdog reports leaked passwordHash");
+
+            // 2. `toolqc fuzz` catches 500 crash from negative amount mutation.
+            ProcessExecutionResult fuzzRun = await RunCliAsync(runnerDll, repo, ["fuzz", "--tags", "fuzz-seed", "--json"]);
+            Equal("1", fuzzRun.ExitCode.ToString(), "fuzz detects 500 crash and exits 1");
+            Equal("true", fuzzRun.StandardOutput.Contains("CRASH_5XX", StringComparison.Ordinal).ToString().ToLowerInvariant(), "fuzz reports CRASH_5XX");
+
+            // 3. `toolqc audit-security` catches missing auth & BOLA/IDOR.
+            ProcessExecutionResult secRun = await RunCliAsync(runnerDll, repo, ["audit-security", "--tags", "sec-seed", "--json"]);
+            Equal("1", secRun.ExitCode.ToString(), "audit-security detects gaps and exits 1");
+            Equal("true", secRun.StandardOutput.Contains("MISSING_AUTH", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security reports MISSING_AUTH");
+            Equal("true", secRun.StandardOutput.Contains("POTENTIAL_BOLA_IDOR", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security reports POTENTIAL_BOLA_IDOR");
+
+            // 4. Race Condition barrier passes when max 1 succeeds, and FAILS when 2 succeed!
+            ProcessExecutionResult racePass = await RunCliAsync(runnerDll, repo, ["run", "--tags", "race", "--json-summary"]);
+            Equal("0", racePass.ExitCode.ToString(), "race barrier with 1 winner passes");
+
+            Interlocked.Exchange(ref raceCounter, 0);
+            Interlocked.Exchange(ref raceAllowed, 2);
+            ProcessExecutionResult raceFail = await RunCliAsync(runnerDll, repo, ["run", "--tags", "race", "--json-summary"]);
+            Equal("1", raceFail.ExitCode.ToString(), "race barrier with 2 winners fails");
+            Equal("true", raceFail.StandardOutput.Contains("[Race]", StringComparison.Ordinal).ToString().ToLowerInvariant(), "race failure reports [Race] invariant violation");
+
+            // 5. Mass Assignment (`isAdmin: true`) is detected AND unresolved `${runtimeVar}` skips cleanly without crashing.
+            File.WriteAllText(Path.Combine(wsDir, "testcases", "chained.json"), """
+                {
+                  "schemaVersion": 2,
+                  "project": "hunt-demo",
+                  "cases": [
+                    {
+                      "id": "hunt.mass_assign_and_chain",
+                      "name": "Testcase 5: Mass assignment và biến runtime chưa resolve",
+                      "tags": ["audit-edge"],
+                      "destructive": false,
+                      "steps": [
+                        {
+                          "name": "Tạo order có body",
+                          "request": { "method": "POST", "path": "/orders", "body": { "amount": 10 } },
+                          "expect": { "status": 201 }
+                        },
+                        {
+                          "name": "Đọc order theo biến runtime",
+                          "auth": "user",
+                          "request": { "method": "GET", "path": "/orders/${runtimeOrderId}" },
+                          "expect": { "status": 200 }
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """);
+
+            ProcessExecutionResult auditEdge = await RunCliAsync(runnerDll, repo, ["audit-security", "--tags", "audit-edge", "--json"]);
+            Equal("1", auditEdge.ExitCode.ToString(), "audit-security detects isAdmin mass assignment without crashing on ${runtimeOrderId}");
+            Equal("true", auditEdge.StandardOutput.Contains("POTENTIAL_MASS_ASSIGNMENT", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security detects boolean isAdmin mass assignment");
+            Equal("true", auditEdge.StandardOutput.Contains("\"skippedUnresolved\": 1", StringComparison.Ordinal).ToString().ToLowerInvariant(), "audit-security reports skippedUnresolved=1 cleanly");
         }
         finally
         {

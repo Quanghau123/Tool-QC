@@ -61,6 +61,12 @@ if (options.Command == CliCommand.Config)
 if (options.Command == CliCommand.Doctor)
     return await DoctorCommandHandler.ExecuteAsync(options);
 
+if (options.Command == CliCommand.Fuzz)
+    return await FuzzCommandHandler.ExecuteAsync(options);
+
+if (options.Command == CliCommand.AuditSecurity)
+    return await SecurityAuditCommandHandler.ExecuteAsync(options);
+
 ResolvedProjectWorkspace workspace;
 try
 {

@@ -68,6 +68,7 @@ public sealed class HttpStepExecutor : ITestStepExecutor
             }
             using var response = await client.SendAsync(message, cancellationToken); status = (int)response.StatusCode; responseText = await response.Content.ReadAsStringAsync(cancellationToken);
             if (context.Cleanup && !response.IsSuccessStatusCode) throw new InvalidOperationException($"Bước dọn dữ liệu nhận mã HTTP {status}. Nội dung phản hồi: {R(context, responseText)}");
+            if (!context.Cleanup) ResponseHygieneWatchdog.Verify(responseText, context.Environment);
             if (context.Assertions) { ExpectSpec exp = ResolveErrorExpectation(step.Expect ?? throw new InvalidDataException($"Thiếu cấu hình kết quả mong đợi cho bước: {step.Name}"), context); int[] accepted = exp.StatusOneOf ?? (exp.Status is { } s ? [s] : []); if (accepted.Length == 0) throw new InvalidDataException($"Thiếu status hoặc statusOneOf cho bước: {step.Name}"); if (!accepted.Contains(status.Value)) throw new InvalidOperationException($"{step.Name}: mong đợi mã HTTP thuộc [{string.Join(", ", accepted)}], thực tế nhận {status}. Nội dung phản hồi: {R(context, responseText)}"); if (exp.MaxResponseTimeMs is { } max && watch.ElapsedMilliseconds > max) throw new InvalidOperationException($"Thời gian phản hồi vượt quá giới hạn {max} ms."); AssertAndSave(step, exp, responseText, context); }
             return new(step.Name, context.Cleanup, true, method, path, Sanitize(reportPayload, context), expected, status, Sanitize(responseText, context), watch.Elapsed, null);
         }
