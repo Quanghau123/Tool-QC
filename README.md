@@ -8,7 +8,7 @@
 
 Thay vì ôm cứng testcase vào một repo trung tâm hoặc chỉ dừng ở gọi API kiểm tra status `200`, Tool-QC tách thành **2 phần rõ ràng**:
 
-- **Lõi thực thi & Plugin dùng chung (`Tool-QC`):** Cài 1 lần trên máy; cung cấp engine đa giao thức (HTTP, PostgreSQL, Redis, Elasticsearch, MQTT, HTTP Stub), Watchdog chống lộ secret, bộ Fuzzing/Security Audit không tốn LLM token và 5 AI skills.
+- **Lõi thực thi & Plugin dùng chung (`Tool-QC`):** Cài 1 lần trên máy; cung cấp engine đa giao thức (HTTP, PostgreSQL, Redis, Elasticsearch, MQTT, HTTP Stub), Watchdog chống lộ secret, bộ Fuzzing/Security Audit (hỗ trợ login động & biến chuỗi) và 2 AI skills hợp nhất (`/toolqc-hunt`, `/toolqc-tools`).
 - **Workspace cô lập theo từng dự án (`~/.toolqc/workspaces/<tên>`):** Lưu riêng `project.json`, `.env`, `testcases/`, báo cáo HTML/JUnit mà **không làm bẩn `git status`** của repo backend (tùy chọn `--shared` nếu team muốn commit `./toolqc/` vào repo).
 
 ---
@@ -34,13 +34,13 @@ Thay vì ôm cứng testcase vào một repo trung tâm hoặc chỉ dừng ở 
 ```mermaid
 flowchart TD
     U["Người dùng gõ /toolqc-hunt tại repo backend"] --> R0["Tầng Luật Nền (rules/AGENTS.md)"]
-    R0 --> P1["Phase 1: Workspace & Health\ntoolqc init + toolqc doctor"]
-    P1 --> P2["Phase 2: Phân tích Code & 6 Bẫy Nghiệp Vụ\n(IDOR, Auth, Mass Assignment, Số học, State, Race)"]
+    R0 --> P1["Phase 1: Kiểm tra Health (toolqc doctor)\n(Bỏ qua toolqc init nếu đã có workspace)"]
+    P1 --> P2["Phase 2: Phân tích Sâu Code & 6 Bẫy Nghiệp Vụ\n(IDOR, Auth, Mass Assignment, Số học, State, Race)"]
     P2 --> P3["Phase 3: Soạn Schema-v2 & Preflight\n(Happy-path + DB/Redis/ES/MQTT + Race Barrier)"]
     P3 --> P4["Phase 4: Chạy Trọn Gói (toolqc hunt)"]
 
     P4 --> RUN["E2E + ResponseHygieneWatchdog\n(Bắt stack trace, passwordHash, list > 500)"]
-    P4 --> FUZZ["Zero-Token Fuzz\n(Boundary, SQLi, XSS có Auth)"]
+    P4 --> FUZZ["Automated Fuzzing\n(Boundary, SQLi, XSS + Login động & Chain)"]
     P4 --> SEC["Security Audit\n(Missing Auth, BOLA/IDOR, Mass Assignment)"]
 
     RUN --> P5["Phase 5: Phân Loại & Báo Cáo Hợp Nhất\n(Sửa lỗi testcase & rerun / Giữ fixture chứng minh bug backend)"]
@@ -59,8 +59,8 @@ flowchart TD
 | **Kiểm chuẩn Schema-v2** | `AutoTest.TestValidation`, `toolqc preflight`, `skills/toolqc-hunt` | Xác thực cú pháp step, biến `${var}`, `ErrorCatalogue` và coverage manifest trước khi chạy |
 | **Engine Đa Giao Thức** | `RunnerEngine`, `AutoTest.Http`, `PostgreSql`, `Redis`, `Elasticsearch`, `Mqtt` | Thực thi tuần tự (`--sequential-chain`) hoặc song song, truyền biến `save`, retry bất đồng bộ và assert DB/Cache/Index thật |
 | **ResponseHygieneWatchdog** | `src/AutoTest.Http/ResponseHygieneWatchdog.cs` | Tự động chặn mọi HTTP response làm lộ stack trace, trường nhạy cảm (`passwordHash`, `password_hash`, `connectionString`...) hoặc mảng `> 500` phần tử |
-| **Zero-Token Fuzzing** | `ApiFuzzMutator`, `FuzzCommandHandler` (`toolqc fuzz`) | Sinh biến thể boundary/type/injection có gắn auth, bỏ qua bước destructive trừ khi bật cờ, bắt lỗi HTTP `5xx` và hygiene leak |
-| **Security Audit** | `SecurityAuditCommandHandler` (`toolqc audit-security`) | Tự động probe `MISSING_AUTH`, `INVALID_TOKEN_ACCEPTED`, `POTENTIAL_BOLA_IDOR` (`--alt-token-env`) và `POTENTIAL_MASS_ASSIGNMENT` |
+| **Automated Fuzzing** | `ApiFuzzMutator`, `FuzzCommandHandler` (`toolqc fuzz`) | Sinh biến thể boundary/type/injection, tự login động (`project.Authentication`) và nhận biến từ `--sequential-chain`, bắt HTTP `5xx` và hygiene leak |
+| **Security Audit** | `SecurityAuditCommandHandler` (`toolqc audit-security`) | Tự động probe `MISSING_AUTH`, `INVALID_TOKEN_ACCEPTED`, `POTENTIAL_BOLA_IDOR` (`--alt-token-env`) và `POTENTIAL_MASS_ASSIGNMENT` (hỗ trợ login động & chain) |
 | **Race Condition Barrier** | `RunnerEngine.RunConfiguredStepAsync` (`useBarrier`, `maxSuccessCount`) | Pre-warm auth token rồi khóa đồng bộ bằng `TaskCompletionSource` để ép các request nổ cùng thời điểm bắt TOCTOU / double-spend |
 | **Báo cáo & Công cụ** | `AutoTest.Reporting.Html`, `SecretRedactor`, `AutoTest.Web`, `HttpStub`, `MessageScanner` | Xuất HTML/JUnit/`--json-summary` đã che mật khẩu; cung cấp Web UI, mock 3rd-party và quét key `Mes.*` ra Excel |
 
@@ -77,11 +77,11 @@ flowchart TD
          ▼                       ▼                               ▼                       ▼
 ┌─────────────────┐    ┌───────────────────┐          ┌───────────────────┐    ┌──────────────────┐
 │   toolqc run    │    │    toolqc fuzz    │          │  audit-security   │    │  Race Barrier    │
-│  (E2E chuẩn)    │    │  (0-token mutate) │          │  (Auth & Payload) │    │  (Concurrent)    │
+│  (E2E chuẩn)    │    │  (Auto Mutate)   │          │  (Auth & Payload) │    │  (Concurrent)    │
 └────────┬────────┘    └─────────┬─────────┘          └─────────┬─────────┘    └────────┬─────────┘
          │                       │                              │                       │
          │  HttpStepExecutor     │  Boundary / SQLi / XSS       │  No token / Alt token │  TaskCompletionSource
-         │  + DB/Redis/ES/MQTT   │  + Auth header               │  + isAdmin/role/bal   │  + Pre-warm token
+         │  + DB/Redis/ES/MQTT   │  + Login động & Chain var    │  + isAdmin/role/bal   │  + Pre-warm token
          ▼                       ▼                              ▼                       ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                    LỚP BẢO VỆ CHUNG: ResponseHygieneWatchdog + SecretRedactor                   │
@@ -133,12 +133,13 @@ runner/AutoTest.Generator (Roslyn/AI)         ├── src/AutoTest.TestValidat
 ```powershell
 cd /path/to/your-backend-repo
 
-# 1. Khởi tạo workspace sạch Git (1 lần cho mỗi dự án) & kiểm tra kết nối
+# 1. Khởi tạo workspace sạch Git (CHỈ chạy 1 lần cho mỗi dự án mới; có rồi thì bỏ qua, chỉ chạy doctor)
 toolqc init --name your-service
 toolqc doctor --url http://localhost:5000
 
 # 2. Chạy TRỌN GÓI 1 LỆNH (Preflight + E2E + Watchdog + Fuzz + Security Audit)
-toolqc hunt --url http://localhost:5000 --alt-token-env ALT_AUTH_TOKEN --json-summary
+# (Thêm --sequential-chain nếu các testcase truyền biến save/orderId sang fuzz & security audit)
+toolqc hunt --url http://localhost:5000 --sequential-chain --alt-token-env ALT_AUTH_TOKEN --json-summary
 
 # 3. Hoặc chạy từng bước riêng lẻ khi cần trong CI
 toolqc run --url http://localhost:5000 --strict --tags smoke --json-summary
