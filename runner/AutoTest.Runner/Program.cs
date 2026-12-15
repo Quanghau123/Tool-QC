@@ -67,6 +67,12 @@ if (options.Command == CliCommand.Fuzz)
 if (options.Command == CliCommand.AuditSecurity)
     return await SecurityAuditCommandHandler.ExecuteAsync(options);
 
+if (options.Command == CliCommand.Env)
+    return EnvCommandHandler.Execute(options);
+
+if (options.Command == CliCommand.Seed)
+    return await SeedCommandHandler.ExecuteAsync(options);
+
 ResolvedProjectWorkspace workspace;
 try
 {
@@ -190,6 +196,16 @@ if (issues.Count > 0)
     else
         WritePreflightErrors(issues);
     return 3;
+}
+
+try
+{
+    await SeedCommandHandler.ExecuteSeedIfConfiguredAsync(options, workspace, project, env);
+}
+catch (Exception exception)
+{
+    WriteCliError(options.JsonOutput, 2, exception.GetBaseException().Message, env);
+    return 2;
 }
 
 var (e2eExitCode, e2eResults, htmlReport, junitReport, sharedVariables) = await ExecuteRunCoreAsync(options, workspace, artifactsRoot, project, catalogue, env, cases, tags, startedAt, suppressJsonSummary: options.Command == CliCommand.Hunt);

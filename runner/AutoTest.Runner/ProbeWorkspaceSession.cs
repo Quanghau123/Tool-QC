@@ -19,6 +19,12 @@ internal sealed record ProbeWorkspaceSession(
     string BaseUrl)
 {
     public static bool TryLoad(CliOptions options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage)
+        => TryLoadInternal(options, requireBaseUrl: true, out session, out errorCode, out errorMessage);
+
+    public static bool TryLoadForSeed(CliOptions options, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage)
+        => TryLoadInternal(options, requireBaseUrl: false, out session, out errorCode, out errorMessage);
+
+    private static bool TryLoadInternal(CliOptions options, bool requireBaseUrl, out ProbeWorkspaceSession? session, out int errorCode, out string? errorMessage)
     {
         session = null;
         errorCode = 2;
@@ -51,7 +57,9 @@ internal sealed record ProbeWorkspaceSession(
             if (!string.IsNullOrWhiteSpace(options.UrlOverride))
                 env.SetOverride(project.BaseUrlVariable, options.UrlOverride);
 
-            string baseUrl = env.Require(project.BaseUrlVariable);
+            string baseUrl = requireBaseUrl
+                ? env.Require(project.BaseUrlVariable)
+                : (env.Get(project.BaseUrlVariable) ?? "http://localhost:5000");
             GuardNotProduction(project, env, baseUrl);
 
             string testcaseDir = Path.Combine(workspace.ProjectDirectory, "testcases");

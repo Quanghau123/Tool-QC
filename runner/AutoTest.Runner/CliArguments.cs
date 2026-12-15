@@ -14,6 +14,8 @@ public enum CliCommand
     Fuzz,
     AuditSecurity,
     Hunt,
+    Env,
+    Seed,
     Help,
     Version,
 }
@@ -39,9 +41,13 @@ public sealed record CliOptions(
     string? SessionId,
     string? UrlOverride,
     string? AltTokenEnvVar,
+    string? SeedFile,
+    string? CloneFrom,
+    string? TestDbName,
     int? MaxMutations,
     bool SharedInRepo,
     bool StrictMode,
+    bool SeedBeforeRun,
     bool Background,
     bool ChildProcess,
     bool Force,
@@ -80,6 +86,8 @@ public static class CliArguments
                 "fuzz" => CliCommand.Fuzz,
                 "audit-security" => CliCommand.AuditSecurity,
                 "hunt" => CliCommand.Hunt,
+                "env" => CliCommand.Env,
+                "seed" => CliCommand.Seed,
                 "help" => CliCommand.Help,
                 _ => throw new InvalidDataException($"Lệnh không được hỗ trợ: '{args[0]}'. Dùng 'toolqc --help' để xem danh sách lệnh."),
             };
@@ -111,7 +119,7 @@ public static class CliArguments
                 index++;
             }
         }
-        else if (command == CliCommand.Config)
+        else if (command is CliCommand.Config or CliCommand.Env)
         {
             if (index < args.Length && !args[index].StartsWith('-'))
             {
@@ -144,9 +152,13 @@ public static class CliArguments
         string? sessionId = null;
         string? urlOverride = null;
         string? altTokenEnvVar = null;
+        string? seedFile = null;
+        string? cloneFrom = null;
+        string? testDbName = null;
         int? maxMutations = null;
         bool sharedInRepo = false;
         bool strictMode = false;
+        bool seedBeforeRun = false;
         bool background = false;
         bool childProcess = false;
         bool force = false;
@@ -210,6 +222,18 @@ public static class CliArguments
                     break;
                 case "--alt-token-env":
                     altTokenEnvVar = RequireValue(args, ref index, flag);
+                    break;
+                case "--file":
+                    seedFile = RequireValue(args, ref index, flag);
+                    break;
+                case "--clone-from":
+                    cloneFrom = RequireValue(args, ref index, flag);
+                    break;
+                case "--test-db":
+                    testDbName = RequireValue(args, ref index, flag);
+                    break;
+                case "--seed":
+                    seedBeforeRun = true;
                     break;
                 case "--max-mutations":
                     string rawMax = RequireValue(args, ref index, flag);
@@ -285,9 +309,13 @@ public static class CliArguments
             sessionId,
             urlOverride,
             altTokenEnvVar,
+            seedFile,
+            cloneFrom,
+            testDbName,
             maxMutations,
             sharedInRepo,
             strictMode,
+            seedBeforeRun,
             background,
             childProcess,
             force,
@@ -305,10 +333,12 @@ public static class CliArguments
           toolqc init [path] [--name <project>] [--shared] [--force] [--json]
           toolqc doctor [--url <http://...>] [--json]
           toolqc config <list|get|set|unset> [key] [value] [--json]
+          toolqc env <keys|set|unset> [key] [value] [--json]
+          toolqc seed [--file <seed/seed.sql>] [--clone-from <conn-or-env>] [--test-db <name>] [--json]
           toolqc list [--tags <a,b>] [--case-ids <id1,id2>] [--json]
           toolqc preflight [--tags <a,b>] [--allow-incomplete-coverage] [--json]
-          toolqc run [--url <http://...>] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--json-summary]
-          toolqc hunt [--url <http://...>] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--alt-token-env <ALT_AUTH_TOKEN>] [--max-mutations <40>] [--json-summary]
+          toolqc run [--url <http://...>] [--seed] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--json-summary]
+          toolqc hunt [--url <http://...>] [--seed] [--tags <a,b>] [--case-ids <id1,id2>] [--sequential-chain] [--strict] [--alt-token-env <ALT_AUTH_TOKEN>] [--max-mutations <40>] [--json-summary]
           toolqc fuzz [--url <http://...>] [--tags <a,b>] [--max-mutations <40>] [--json]
           toolqc audit-security [--url <http://...>] [--tags <a,b>] [--alt-token-env <ALT_AUTH_TOKEN>] [--json]
           toolqc stub <list|start|status|inspect|stop> [name] [--background] [--session <id>] [--json]
@@ -327,7 +357,7 @@ public static class CliArguments
         """;
 
     private static CliOptions DefaultFor(CliCommand command)
-        => new(command, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, false, false, false, false, false, false, false, 5080, false);
+        => new(command, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, false, false, false, false, false, false, false, false, false, 5080, false);
 
     private static string RequireValue(string[] args, ref int index, string flag)
     {

@@ -9,16 +9,24 @@ Run the **entire testing & bug-hunting lifecycle as one unified flow** — from 
 
 ---
 
-## Phase 1: Workspace & Health (Skip `init` if Already Configured)
+## Phase 1: Zero-Effort Auto-Bootstrap (Do NOT Ask User to Edit `.env`)
 
-1. Check if the workspace is already initialized (`toolqc doctor --url http://localhost:5000 --json`).
-2. **If already initialized**, skip `toolqc init` completely — proceed directly to Phase 2.
-3. **Only if no workspace exists yet**, initialize a **Git-clean** external workspace (use `--shared` only when the user asks to commit `./toolqc/`):
+Never ask the user to manually fill `.env` or manually create test data. The AI Agent must auto-bootstrap everything:
+
+1. **Workspace (1-time only):** Check `toolqc env keys --json`.
+   - **If workspace already exists**, skip `toolqc init` completely.
+   - **Only if no workspace exists yet**, run `toolqc init --name <project-name> --json`.
+2. **Auto-Discover Source & Port:** Inspect `Properties/launchSettings.json`, `appsettings*.json`, `docker-compose.yml`, `.env.example`, or `Program.cs` in the target repo to find the backend run command, port, dev DB connection string, Redis/ES/MQTT endpoints, and login route.
+3. **Auto-Clone DB & Maintain `seed/seed.sql`:**
+   - If `DB_CONNECTION_STRING` is `[EMPTY]` or points to the dev DB, clone the dev DB into an isolated test DB (`toolqc seed --clone-from "<dev-conn-or-env>" --json`), which automatically saves the cloned `DB_CONNECTION_STRING` into `.env`.
+   - Maintain an idempotent `seed/seed.sql` inside the workspace (seeding Actor A, Actor B for IDOR, and domain fixtures with `ON CONFLICT DO NOTHING`) and run `toolqc seed --json` (or `toolqc hunt --seed`) so every future test run reloads clean data automatically.
+4. **Auto-Start Source:** Run `toolqc doctor --json`. If the API is not running yet, start the backend server in the background pointing at the discovered/free port and cloned test DB (`ASPNETCORE_URLS`, `ConnectionStrings__*`), then wait until `toolqc doctor --json` reports healthy.
+5. **Auto-Login & Populate `.env`:** Call the backend login/seed-user endpoint for Actor A (and Actor B if multi-tenant/IDOR applies), extract JWT tokens, and save all discovered variables via `toolqc env set` (never print secret values):
    ```powershell
-   toolqc init --name <project-name> --json
-   toolqc doctor --url http://localhost:5000 --json
+   toolqc env set API_BASE_URL http://localhost:<port> --json
+   toolqc env set AUTH_TOKEN <token> --json
+   toolqc env set ALT_AUTH_TOKEN <actor-b-token> --json
    ```
-4. Never read/print secrets from `.env` or `~/.toolqc/config.json`.
 
 ---
 

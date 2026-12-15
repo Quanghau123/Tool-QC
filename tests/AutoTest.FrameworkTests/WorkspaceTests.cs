@@ -140,7 +140,7 @@ public static class WorkspaceTests
 
         WorkspaceInitResult first = WorkspaceInitializer.Initialize(serviceRepo);
         Equal("billing-service", first.ProjectName, "init infers project name from target directory");
-        Equal("5", first.CreatedFiles.Count.ToString(), "init creates all 5 starter files");
+        Equal("6", first.CreatedFiles.Count.ToString(), "init creates all 6 starter files including seed.sql");
 
         string projectPath = Path.Combine(first.WorkspaceDirectory, "project.json");
         ProjectSpec spec = SpecLoader.Project(projectPath);

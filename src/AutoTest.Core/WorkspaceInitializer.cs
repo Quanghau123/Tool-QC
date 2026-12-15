@@ -49,12 +49,14 @@ public static partial class WorkspaceInitializer
         string prefix = DeriveCataloguePrefix(resolvedProjectName);
 
         Directory.CreateDirectory(Path.Combine(workspaceDir, "testcases"));
+        Directory.CreateDirectory(Path.Combine(workspaceDir, "seed"));
 
         List<string> created = [];
         WriteStarter(Path.Combine(workspaceDir, "project.json"), BuildProjectJson(resolvedProjectName), created);
         WriteStarter(Path.Combine(workspaceDir, "error-catalogue.json"), BuildErrorCatalogueJson(prefix), created);
         WriteStarter(Path.Combine(workspaceDir, ".env.example"), BuildEnvExample(), created);
         WriteStarter(Path.Combine(workspaceDir, ".gitignore"), BuildGitIgnore(), created);
+        WriteStarter(Path.Combine(workspaceDir, "seed", "seed.sql"), BuildSeedSql(), created);
         WriteStarter(Path.Combine(workspaceDir, "testcases", "smoke.json"), BuildSmokeTestcaseJson(resolvedProjectName), created);
 
         if (!useRepoLocal)
@@ -118,10 +120,24 @@ public static partial class WorkspaceInitializer
         TEST_ENV=local
         API_BASE_URL=http://localhost:5000
         UI_BASE_URL=http://localhost:3000
+        DB_CONNECTION_STRING=
+        REDIS_CONNECTION=
+        AUTH_TOKEN=
+        ALT_AUTH_TOKEN=
         ALLOW_PRODUCTION=false
         ALLOW_DESTRUCTIVE_TESTS=false
+        AUTO_SEED=false
         MAX_PARALLEL_CASES=1
         JUNIT_REPORT_ENABLED=true
+        """;
+
+    private static string BuildSeedSql() => """
+        -- Tool-QC idempotent seed script (chạy tự động qua `toolqc seed` hoặc `toolqc hunt --seed`).
+        -- Gợi ý: Luôn dùng INSERT ... ON CONFLICT DO NOTHING (hoặc UPDATE) để chạy lại nhiều lần không lỗi.
+        -- Ví dụ:
+        -- INSERT INTO users (id, email, role) VALUES ('00000000-0000-0000-0000-000000000001', 'actor_a@test.local', 'User') ON CONFLICT (id) DO NOTHING;
+        -- INSERT INTO users (id, email, role) VALUES ('00000000-0000-0000-0000-000000000002', 'actor_b@test.local', 'User') ON CONFLICT (id) DO NOTHING;
+        SELECT 1;
         """;
 
     private static string BuildGitIgnore() => """

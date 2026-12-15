@@ -16,12 +16,12 @@ Thay vì ôm cứng testcase vào một repo trung tâm hoặc chỉ dừng ở 
 ## 2. Hệ Thống Có Gì? (Thành Phần Cốt Lõi)
 
 - **2 Kỹ Năng & 2 Slash Commands Hợp Nhất (`skills/`, `commands/`):**
-  - `toolqc-hunt` (`/toolqc-hunt`): **Chu trình hợp nhất đầu-cuối (1 lệnh duy nhất):** `init/doctor` $\rightarrow$ phân tích code & 6 bẫy nghiệp vụ $\rightarrow$ soạn testcase schema-v2 & `preflight` $\rightarrow$ chạy `toolqc hunt` (E2E + Watchdog + Fuzz + Security Audit + Race Barrier) $\rightarrow$ phân loại & chạy lại đến khi sạch lỗi.
+  - `toolqc-hunt` (`/toolqc-hunt`): **Chu trình hợp nhất đầu-cuối (1 lệnh duy nhất):** Tự động bootstrap (`init` 1 lần $\rightarrow$ tìm port, clone DB, nạp `seed/seed.sql`, khởi chạy source, tự login điền `.env`) $\rightarrow$ phân tích code & 6 bẫy nghiệp vụ $\rightarrow$ soạn testcase schema-v2 & `preflight` $\rightarrow$ chạy `toolqc hunt` (E2E + Watchdog + Fuzz + Security Audit + Race Barrier) $\rightarrow$ phân loại & chạy lại đến khi sạch lỗi.
   - `toolqc-tools` (`/toolqc-tools`): Công cụ bổ trợ (`toolqc ui`, `toolqc stub`, `toolqc scan-messages`, `AutoTest.Generator`, `AutoTest.UnitX`).
 - **Luật Nền Luôn Bật (`rules/AGENTS.md`):**
   - Bảo vệ sạch Git (`~/.toolqc/workspaces/` mặc định), che giấu secret (`${env:...}`), khóa cứng production (`ALLOW_PRODUCTION=false`), giữ fixture sau khi chạy và báo cáo đúng kết quả thực chứng.
 - **CLI `toolqc` (`runner/AutoTest.Runner`):**
-  - Lệnh hợp nhất `hunt` (chạy trọn gói `preflight` + `run` + `fuzz` + `audit-security`) cùng các lệnh lẻ cho CI (`init`, `doctor`, `config`, `list`, `preflight`, `run`, `fuzz`, `audit-security`, `stub`, `scan-messages`, `ui`).
+  - Lệnh hợp nhất `hunt` (chạy trọn gói `preflight` + `run` + `fuzz` + `audit-security`) cùng `env` (`keys`/`set`/`unset`), `seed` (`seed/seed.sql` + `--clone-from`), và các lệnh lẻ cho CI (`init`, `doctor`, `config`, `list`, `preflight`, `run`, `fuzz`, `audit-security`, `stub`, `scan-messages`, `ui`).
 - **Engine Đa Giao Thức & Bổ Trợ (`src/`):**
   - `AutoTest.Http` (+ `ResponseHygieneWatchdog`), `AutoTest.PostgreSql`, `AutoTest.Redis`, `AutoTest.Elasticsearch`, `AutoTest.Mqtt`, `AutoTest.Integration.Http` (HTTP Stub), `AutoTest.Reporting.Html` (HTML + JUnit + JSON summary), `AutoTest.MessageScanner`, `AutoTest.UnitX`, `AutoTest.LoadTesting`.
 
@@ -34,7 +34,7 @@ Thay vì ôm cứng testcase vào một repo trung tâm hoặc chỉ dừng ở 
 ```mermaid
 flowchart TD
     U["Người dùng gõ /toolqc-hunt tại repo backend"] --> R0["Tầng Luật Nền (rules/AGENTS.md)"]
-    R0 --> P1["Phase 1: Kiểm tra Health (toolqc doctor)\n(Bỏ qua toolqc init nếu đã có workspace)"]
+    R0 --> P1["Phase 1: Auto-Bootstrap (Không cần tự sửa .env)\nTìm port -> Clone DB & nạp seed.sql -> Bật source -> Tự login điền .env"]
     P1 --> P2["Phase 2: Phân tích Sâu Code & 6 Bẫy Nghiệp Vụ\n(IDOR, Auth, Mass Assignment, Số học, State, Race)"]
     P2 --> P3["Phase 3: Soạn Schema-v2 & Preflight\n(Happy-path + DB/Redis/ES/MQTT + Race Barrier)"]
     P3 --> P4["Phase 4: Chạy Trọn Gói (toolqc hunt)"]
@@ -55,7 +55,7 @@ flowchart TD
 | Khối trên sơ đồ | Thành phần trong `Tool-QC` | Vai trò cụ thể |
 | :--- | :--- | :--- |
 | **Tầng Luật Nền** | `rules/AGENTS.md` | Nạp tự động khi cài plugin; khóa an toàn production, bảo vệ secret và giữ `git status` sạch |
-| **Khởi tạo & Sức khỏe** | `WorkspaceInitializer`, `toolqc init`, `toolqc doctor`, `toolqc config` | Tách dữ liệu testcase ra `~/.toolqc/workspaces/<tên>`, kiểm tra kết nối API/DB/Redis và cấu hình tập trung |
+| **Khởi tạo & Sức khỏe** | `WorkspaceInitializer`, `toolqc init`, `toolqc doctor`, `toolqc env`, `toolqc seed` | Tách dữ liệu ra `~/.toolqc/workspaces/<tên>`, tự quản lý `.env` an toàn (`env keys/set`), clone DB & nạp `seed/seed.sql` |
 | **Kiểm chuẩn Schema-v2** | `AutoTest.TestValidation`, `toolqc preflight`, `skills/toolqc-hunt` | Xác thực cú pháp step, biến `${var}`, `ErrorCatalogue` và coverage manifest trước khi chạy |
 | **Engine Đa Giao Thức** | `RunnerEngine`, `AutoTest.Http`, `PostgreSql`, `Redis`, `Elasticsearch`, `Mqtt` | Thực thi tuần tự (`--sequential-chain`) hoặc song song, truyền biến `save`, retry bất đồng bộ và assert DB/Cache/Index thật |
 | **ResponseHygieneWatchdog** | `src/AutoTest.Http/ResponseHygieneWatchdog.cs` | Tự động chặn mọi HTTP response làm lộ stack trace, trường nhạy cảm (`passwordHash`, `password_hash`, `connectionString`...) hoặc mảng `> 500` phần tử |
@@ -133,13 +133,15 @@ runner/AutoTest.Generator (Roslyn/AI)         ├── src/AutoTest.TestValidat
 ```powershell
 cd /path/to/your-backend-repo
 
-# 1. Khởi tạo workspace sạch Git (CHỈ chạy 1 lần cho mỗi dự án mới; có rồi thì bỏ qua, chỉ chạy doctor)
+# 1. Khởi tạo workspace sạch Git (CHỈ chạy 1 lần cho dự án mới) & nạp .env / seed tự động
 toolqc init --name your-service
+toolqc env keys --json
+toolqc env set API_BASE_URL http://localhost:5000 --json
+toolqc seed --clone-from "Host=localhost;Database=app_dev;..." --json
 toolqc doctor --url http://localhost:5000
 
-# 2. Chạy TRỌN GÓI 1 LỆNH (Preflight + E2E + Watchdog + Fuzz + Security Audit)
-# (Thêm --sequential-chain nếu các testcase truyền biến save/orderId sang fuzz & security audit)
-toolqc hunt --url http://localhost:5000 --sequential-chain --alt-token-env ALT_AUTH_TOKEN --json-summary
+# 2. Chạy TRỌN GÓI 1 LỆNH (tự nạp seed/seed.sql trước khi test + Preflight + E2E + Watchdog + Fuzz + Security Audit)
+toolqc hunt --url http://localhost:5000 --seed --sequential-chain --alt-token-env ALT_AUTH_TOKEN --json-summary
 
 # 3. Hoặc chạy từng bước riêng lẻ khi cần trong CI
 toolqc run --url http://localhost:5000 --strict --tags smoke --json-summary

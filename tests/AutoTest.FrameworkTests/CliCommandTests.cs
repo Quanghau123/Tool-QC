@@ -30,6 +30,7 @@ public static class CliCommandTests
             await TestStubAndScanMessagesCommandsAsync(runnerDll, tempRoot);
             await TestGitCleanConfigDoctorAndQuickRunAsync(runnerDll, tempRoot);
             await TestBugHuntingWatchdogFuzzSecurityAndRaceAsync(runnerDll, tempRoot);
+            await TestEnvAndSeedCliAsync(runnerDll, tempRoot);
         }
         finally
         {
@@ -666,6 +667,28 @@ public static class CliCommandTests
             listener.Stop();
             try { await serverTask; } catch { }
         }
+    }
+
+    private static async Task TestEnvAndSeedCliAsync(string runnerDll, string root)
+    {
+        string repo = Path.Combine(root, "env-seed-repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        Equal("0", (await RunCliAsync(runnerDll, repo, ["init", "--name", "env-seed-demo", "--json"])).ExitCode.ToString(), "init for env/seed exits 0");
+
+        string wsDir = Path.Combine(root, "user-toolqc", "workspaces", "env-seed-demo");
+        Equal("true", File.Exists(Path.Combine(wsDir, "seed", "seed.sql")).ToString().ToLowerInvariant(), "init creates seed/seed.sql");
+
+        ProcessExecutionResult setToken = await RunCliAsync(runnerDll, repo, ["env", "set", "AUTH_TOKEN", "super-secret-jwt-value", "--json"]);
+        Equal("0", setToken.ExitCode.ToString(), "env set AUTH_TOKEN exits 0");
+        Equal("false", setToken.StandardOutput.Contains("super-secret-jwt-value", StringComparison.Ordinal).ToString().ToLowerInvariant(), "env set never prints secret value");
+
+        ProcessExecutionResult keysResult = await RunCliAsync(runnerDll, repo, ["env", "keys", "--json"]);
+        Equal("0", keysResult.ExitCode.ToString(), "env keys exits 0");
+        Equal("false", keysResult.StandardOutput.Contains("super-secret-jwt-value", StringComparison.Ordinal).ToString().ToLowerInvariant(), "env keys never prints secret value");
+        Equal("true", keysResult.StandardOutput.Contains("\"key\": \"AUTH_TOKEN\"", StringComparison.Ordinal).ToString().ToLowerInvariant(), "env keys lists AUTH_TOKEN");
+
+        ProcessExecutionResult badSeedPath = await RunCliAsync(runnerDll, repo, ["seed", "--file", "../outside.sql", "--json"]);
+        Equal("2", badSeedPath.ExitCode.ToString(), "seed rejects path outside workspace");
     }
 
     private static async Task ServeMockApiAsync(HttpListener listener, CancellationToken ct)
